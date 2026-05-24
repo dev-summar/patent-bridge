@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
+    <meta http-equiv="Pragma" content="no-cache" />
+    <title>PatentBridge</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;0,9..40,800;1,9..40,400&family=Instrument+Serif:ital@0;1&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="/assets/styles.css?v=deck4" />
+    <link rel="stylesheet" href="/assets/auth-ui.css?v=deck4" />
+    <link rel="stylesheet" href="/assets/match-swipe.css?v=deck4" />
+    <link rel="stylesheet" href="/assets/ui-flow.css?v=deck4" />
+  </head>
+  <body>
+    <section id="authScreen" class="auth-screen">
+      <div class="auth-backdrop" aria-hidden="true"></div>
+      <div class="auth-card card">
+        <h1 class="brand-title">Patent<span>Bridge</span></h1>
+        <p class="hint auth-lead">A private patent marketplace where entities register, add patents, and meet AI-matched partners.</p>
+        <div class="auth-tabs">
+          <button type="button" class="auth-tab active" data-auth="login">Log in</button>
+          <button type="button" class="auth-tab" data-auth="register">Create account</button>
+        </div>
+        <form id="loginForm" class="auth-panel active">
+          <label for="loginEmail">Work email</label>
+          <input id="loginEmail" type="email" required autocomplete="email" />
+          <label for="loginPassword">Password</label>
+          <input
+            id="loginPassword"
+            type="password"
+            required
+            minlength="8"
+            maxlength="72"
+            autocomplete="current-password"
+          />
+          <button type="submit" class="btn btn-primary btn-block">Log in</button>
+        </form>
+        <form id="authRegisterForm" class="auth-panel">
+          <div class="grid2">
+            <div><label for="regName">Organisation</label><input id="regName" required /></div>
+            <div><label for="regEmail">Email</label><input id="regEmail" type="email" required /></div>
+            <div><label for="regPassword">Password</label><input id="regPassword" type="password" required minlength="8" maxlength="72" autocomplete="new-password" /></div>
+            <div><label for="regOrgType">Organisation type</label><select id="regOrgType"><option>Corporate</option><option>University</option><option>Startup</option><option>ResearchLab</option><option>NGO</option></select></div>
+            <div><label for="regEntityType">Entity type</label><select id="regEntityType"><option>GovtFunded</option><option>Private</option><option>Public</option></select></div>
+            <div><label for="regIntent">I want to</label><select id="regIntent"><option value="sell">Sell / license IP</option><option value="buy">Acquire IP</option><option value="license">License in</option><option value="collaborate">Collaborate</option></select></div>
+            <div><label for="regDomains">Focus domains <span class="label-optional">optional</span></label><input id="regDomains" placeholder="e.g. AI, Pharma" /></div>
+          </div>
+          <button type="submit" class="btn btn-primary btn-block">Create account</button>
+        </form>
+        <p id="authError" class="auth-error" hidden></p>
+      </div>
+    </section>
+
+    <div id="appShell" class="app-shell" hidden>
+      <header class="app-header">
+        <div class="header-brand">
+          <div class="logo">Patent<span>Bridge</span></div>
+          <p id="activeEntityLabel" class="session-label"></p>
+        </div>
+        <div class="header-meta">
+          <button type="button" id="logoutBtn" class="btn btn-ghost btn-sm">Log out</button>
+        </div>
+      </header>
+
+      <main class="layout">
+        <nav class="tabs" aria-label="Main">
+          <button type="button" class="active" data-panel="matches">
+            <span class="tab-icon" aria-hidden="true">◆</span>
+            Discover
+          </button>
+          <button type="button" data-panel="patents">
+            <span class="tab-icon" aria-hidden="true">▣</span>
+            Patents
+          </button>
+          <button type="button" data-panel="register">
+            <span class="tab-icon" aria-hidden="true">◎</span>
+            Account
+          </button>
+          <button type="button" data-panel="deals">
+            <span class="tab-icon" aria-hidden="true">✓</span>
+            Deals
+          </button>
+        </nav>
+
+        <section id="panel-matches" class="panel active panel-matches-discover">
+          <article class="card card--discover card--flush">
+            <header class="discover-panel-head discover-hero-head">
+              <div class="discover-panel-head-text">
+                <p class="discover-eyebrow">Patent dating deck</p>
+                <h2 id="discover-heading">Discover IP matches</h2>
+                <p class="discover-hero-lead">Explore or miss — identities stay private until both sides show interest.</p>
+              </div>
+              <span class="discover-head-badge" id="discoverDeckBadge" hidden aria-live="polite">0 in deck</span>
+            </header>
+            <div class="discover-toolbar-bar" role="toolbar" aria-label="Discover controls">
+              <div class="discover-view-switch" role="tablist" aria-label="View mode">
+                <button type="button" class="discover-view-btn active" id="matchViewSwipe" data-view="swipe" role="tab" aria-selected="true" aria-controls="matchList">
+                  <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M8 12h8"/></svg>
+                  <span>Cards</span>
+                </button>
+                <button type="button" class="discover-view-btn" id="matchViewList" data-view="list" role="tab" aria-selected="false" aria-controls="matchList">
+                  <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>
+                  <span>List</span>
+                </button>
+              </div>
+              <div class="discover-toolbar-actions">
+                <button type="button" id="refreshMatches" class="discover-tool-btn discover-tool-btn--primary" title="Refresh matches">
+                  <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
+                  <span>Refresh</span>
+                </button>
+                <button type="button" id="resetMatchActionsBtn" class="discover-tool-btn" title="Undo local passes">
+                  <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 10h11a4 4 0 0 1 0 8H9"/><path d="M7 6L3 10l4 4"/></svg>
+                  <span>Undo</span>
+                </button>
+              </div>
+            </div>
+            <div class="discover-stage" aria-label="Patent dating workspace">
+              <div id="matchList" class="discover-mount" role="tabpanel" aria-labelledby="discover-heading"></div>
+            </div>
+          </article>
+        </section>
+
+        <section id="panel-patents" class="panel">
+          <article class="card">
+            <h2>Patent portfolio</h2>
+            <p class="hint">Add patent numbers, retrieve patent details, then let the AI engine summarise, classify by domain/industry, and prepare your portfolio for matching.</p>
+
+            <div class="flow-steps" aria-label="Setup">
+              <div class="flow-step">
+                <span class="flow-step-num">1</span>
+                <strong>Add patents</strong>
+                <span>Sync or enter patent numbers</span>
+              </div>
+              <div class="flow-step">
+                <span class="flow-step-num">2</span>
+                <strong>Retrieve + AI</strong>
+                <span>Fetch details, summarise &amp; embed</span>
+              </div>
+              <div class="flow-step">
+                <span class="flow-step-num">3</span>
+                <strong>Portfolio</strong>
+                <span>Classify domains for matching</span>
+              </div>
+            </div>
+
+            <div id="patentWorkflowBanner" class="status-banner" hidden></div>
+
+            <div class="quick-actions">
+              <button type="button" id="syncPi360Btn" class="btn btn-primary" hidden>Sync PI-360</button>
+              <button type="button" id="reclassifyDomainsBtn" class="btn btn-secondary">Classify domains</button>
+              <button type="button" id="refreshPatents" class="btn btn-ghost btn-sm">Refresh</button>
+            </div>
+
+            <details class="flow-advanced">
+              <summary>Manual import</summary>
+              <div class="flow-advanced-body">
+                <form id="ingestForm">
+                  <label for="patentNo">Patent number</label>
+                  <select id="patentNo" name="patent_no" required></select>
+                  <button type="submit" class="btn btn-secondary btn-sm">Ingest patent</button>
+                </form>
+                <label for="bulkPatentJson" style="margin-top: 1rem">Bulk JSON</label>
+                <textarea id="bulkPatentJson" rows="4" placeholder='{"patents":[{"patent_no":"...","title":"...","abstract":"..."}]}'></textarea>
+                <button type="button" id="bulkIngestBtn" class="btn btn-secondary btn-sm">Import JSON</button>
+              </div>
+            </details>
+
+            <div id="patentList" class="patent-list-mount"></div>
+          </article>
+        </section>
+
+        <section id="panel-register" class="panel">
+          <article class="card">
+            <h2>Your organisation</h2>
+            <p class="hint">Profile used for matching and private identity reveal after real interest.</p>
+            <div id="accountSummary" class="account-summary"></div>
+            <form id="registerForm" hidden>
+              <div class="grid2">
+                <div><label for="name">Name</label><input id="name" name="name" required /></div>
+                <div><label for="contact_email">Email</label><input id="contact_email" name="contact_email" type="email" required /></div>
+                <div><label for="org_type">Org type</label><select id="org_type" name="org_type"><option>Corporate</option><option>University</option><option>Startup</option><option>ResearchLab</option><option>NGO</option></select></div>
+                <div><label for="entity_type">Entity type</label><select id="entity_type" name="entity_type"><option>Private</option><option>GovtFunded</option><option>Public</option></select></div>
+                <div><label for="intent">Intent</label><select id="intent" name="intent"><option value="sell">sell</option><option value="buy">buy</option></select></div>
+                <div><label for="domains">Domains</label><input id="domains" name="domains" placeholder="AI, Pharma" /></div>
+              </div>
+              <button type="submit" class="btn btn-primary">Save</button>
+            </form>
+            <div id="registerResult"></div>
+          </article>
+        </section>
+
+        <section id="panel-deals" class="panel">
+          <article class="card">
+            <h2>Record a deal</h2>
+            <p class="hint">Once exploration and negotiation conclude, record the outcome with consideration and patent IDs.</p>
+            <form id="dealForm">
+              <div class="grid2">
+                <div><label for="dealNegotiationId">Negotiation ID</label><input id="dealNegotiationId" name="negotiation_id" required /></div>
+                <div>
+                  <label for="deal_type">Deal type</label>
+                  <select id="deal_type" name="deal_type" required>
+                    <option value="license">License</option>
+                    <option value="sale">Sale</option>
+                    <option value="joint_venture">Joint venture</option>
+                    <option value="collaboration">Collaboration</option>
+                  </select>
+                </div>
+                <div><label for="consideration_inr">Consideration (INR)</label><input id="consideration_inr" name="consideration_inr" type="number" step="0.01" /></div>
+                <div><label for="patent_ids">Patent IDs (comma-separated)</label><input id="patent_ids" name="patent_ids" required /></div>
+              </div>
+              <label for="notes">Notes</label>
+              <textarea id="notes" name="notes" rows="3"></textarea>
+              <button type="submit" class="btn btn-primary">Record deal</button>
+            </form>
+            <div id="dealResult"></div>
+          </article>
+          <article class="card">
+            <h2>Deal history</h2>
+            <button type="button" id="refreshDeals" class="btn btn-ghost btn-sm">Refresh</button>
+            <div id="dealList"></div>
+          </article>
+        </section>
+      </main>
+    </div>
+
+    <script src="/assets/config.js?v=deck4" defer></script>
+    <script src="/assets/app.js?v=deck4" defer></script>
+    <script src="/assets/match-swipe.js?v=deck4" defer></script>
+  </body>
+</html>

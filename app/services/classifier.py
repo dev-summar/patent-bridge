@@ -1,16 +1,16 @@
 """IPC code → domain taxonomy mapper.
 
-Provides fast lookups for known IPC prefixes and falls back to Claude
-structured output for unrecognised codes.
+Provides fast lookups for known IPC prefixes and falls back to the MIET
+LLM gateway (or Anthropic) for unrecognised codes.
 """
 
-import json
 import logging
 from typing import Dict, Optional, Tuple
 
 import anthropic
 
 from app.config import get_settings
+from app.services import llm_gateway
 
 logger = logging.getLogger(__name__)
 
@@ -69,6 +69,252 @@ def _lookup_taxonomy(ipc_code: str) -> Optional[Tuple[str, str]]:
     return None
 
 
+# Title / abstract / summary keyword rules (used when IPC codes are missing)
+_TEXT_DOMAIN_RULES: list[tuple[tuple[str, ...], str, str]] = [
+    (
+        (
+            "large language model",
+            "llm",
+            "language model",
+            "orchestrator",
+            "generative ai",
+            "chatbot",
+            "nlp",
+            "transformer",
+        ),
+        "Software/IT",
+        "AI/ML",
+    ),
+    (
+        (
+            "machine learning",
+            "deep learning",
+            "neural network",
+            "computer vision",
+            "tinyml",
+            "federated learning",
+            "artificial intelligence",
+            " ai ",
+        ),
+        "Software/IT",
+        "AI/ML",
+    ),
+    (
+        (
+            "video surveillance",
+            "facial recognition",
+            "image acquisition",
+            "computer vision",
+            "obfuscating faces",
+            "web page",
+            "browser extension",
+        ),
+        "Software/IT",
+        "Computer Vision",
+    ),
+    (
+        ("blockchain", "distributed ledger", "smart contract", "cryptograph"),
+        "Software/IT",
+        "Blockchain",
+    ),
+    (
+        ("unmanned aerial", " uav", "drone", "aerial vehicle"),
+        "Electronics",
+        "Drones/UAV",
+    ),
+    (
+        ("wireless", "wi-fi", "network traffic", "5g", "rf ", "radio frequency"),
+        "Electronics",
+        "Communications",
+    ),
+    (
+        ("medical imaging", "health monitoring", "patient", "clinical", "hospital"),
+        "Pharma",
+        "MedTech",
+    ),
+    (
+        ("drug", "pharma", "chemotherapeutic", "lipid nanoparticle"),
+        "Pharma",
+        "Drug Delivery",
+    ),
+    (
+        ("concrete", "construction", "civil", "structural drawing", "scaffolding"),
+        "Manufacturing",
+        "Construction",
+    ),
+    (
+        ("generator", "power supply", "electrical load", "smart grid", "renewable"),
+        "Clean Energy",
+        "Power Systems",
+    ),
+    (
+        ("vehicle", "automotive", "campus vehicle", "transport"),
+        "Manufacturing",
+        "Automotive",
+    ),
+    (
+        ("water", "food content", "consumability", "agriculture", "crop"),
+        "Agritech",
+        "Food/Water",
+    ),
+    (
+        ("patent", "ipc", "semiconductor", "circuit", "sensor"),
+        "Electronics",
+        "Hardware",
+    ),
+    (
+        (
+            "cybersecurity",
+            "decoy",
+            "countermeasure",
+            "unauthorized access",
+            "threat",
+            "cloning",
+            "electromagnetic sensor",
+        ),
+        "Software/IT",
+        "Cybersecurity",
+    ),
+    (
+        (
+            "operational audit",
+            "device lifecycle",
+            "it audit",
+            "federated learning",
+            "sustainability metric",
+        ),
+        "Software/IT",
+        "Enterprise IT",
+    ),
+    (
+        ("biomedical", "biosensor", "diagnostic", "therapeutic"),
+        "Pharma",
+        "MedTech",
+    ),
+    (
+        ("nano", "composite material", "polymer", "coating"),
+        "Materials",
+        "Advanced Materials",
+    ),
+]
+
+
+def _classify_from_text(
+    title: str,
+    abstract: Optional[str] = None,
+    summary_short: Optional[str] = None,
+) -> Optional[Tuple[str, str]]:
+    blob = " ".join(
+        filter(
+            None,
+            [
+                (title or "").lower(),
+                (abstract or "").lower(),
+                (summary_short or "").lower(),
+            ],
+        )
+    )
+    if not blob.strip():
+        return None
+    for keywords, l1, l2 in _TEXT_DOMAIN_RULES:
+        if any(kw in blob for kw in keywords):
+            return l1, l2
+    return None
+
+
+def classify_patent_content(
+    *,
+    title: str,
+    abstract: Optional[str] = None,
+    summary_short: Optional[str] = None,
+    ipc_codes: Optional[list] = None,
+    allow_llm: bool = True,
+) -> Tuple[Optional[str], Optional[str], list]:
+    """
+    Classify domain from IPC codes when present; otherwise title/abstract/summary.
+    PI-360 catalogue imports typically have no IPC — text rules + LLM fill the gap.
+    """
+    codes = ipc_codes or []
+    if codes:
+        l1, l2, tags = classify_ipc_codes(codes)
+        if l1:
+            return l1, l2, tags
+
+    text_hit = _classify_from_text(title, abstract, summary_short)
+    if text_hit:
+        l1, l2 = text_hit
+        return l1, l2, DOMAIN_INDUSTRY_TAGS.get(l1, [])
+
+    if allow_llm:
+        settings = get_settings()
+        try:
+            if settings.use_miet_gateway:
+                return _classify_text_with_miet(title, abstract, summary_short)
+            if settings.ANTHROPIC_API_KEY:
+                return _classify_text_with_anthropic(title, abstract, summary_short)
+        except Exception as exc:
+            logger.warning("LLM text classifier failed: %s", exc)
+
+    return "Software/IT", "General", DOMAIN_INDUSTRY_TAGS.get("Software/IT", [])
+
+
+def _classify_text_with_miet(
+    title: str,
+    abstract: Optional[str],
+    summary_short: Optional[str],
+) -> Tuple[Optional[str], Optional[str], list]:
+    result = llm_gateway.chat_json(
+        "Classify this patent into technology domains for an IP marketplace.",
+        (
+            f"Title: {title}\n"
+            f"Abstract: {abstract or ''}\n"
+            f"Summary: {summary_short or ''}\n\n"
+            "Pick ONE domain_l1 from: Software/IT, Electronics, Pharma, Biotech, "
+            "Agritech, Clean Energy, Materials, Manufacturing.\n"
+            'Return JSON: {"domain_l1":"...","domain_l2":"...","industry_tags":["..."]}'
+        ),
+        max_tokens=256,
+    )
+    l1 = result.get("domain_l1")
+    l2 = result.get("domain_l2")
+    tags = result.get("industry_tags", DOMAIN_INDUSTRY_TAGS.get(l1, []))
+    return l1, l2, tags
+
+
+def _classify_text_with_anthropic(
+    title: str,
+    abstract: Optional[str],
+    summary_short: Optional[str],
+) -> Tuple[Optional[str], Optional[str], list]:
+    settings = get_settings()
+    client = anthropic.Anthropic(api_key=settings.ANTHROPIC_API_KEY)
+    message = client.messages.create(
+        model="claude-sonnet-4-6",
+        max_tokens=256,
+        messages=[
+            {
+                "role": "user",
+                "content": (
+                    f"Classify this patent:\nTitle: {title}\n"
+                    f"Abstract: {abstract or ''}\n"
+                    f"Summary: {summary_short or ''}\n"
+                    "Reply JSON only: domain_l1, domain_l2, industry_tags"
+                ),
+            }
+        ],
+    )
+    import json
+    import re
+
+    text = message.content[0].text if message.content else "{}"
+    match = re.search(r"\{.*\}", text, re.DOTALL)
+    if match:
+        data = json.loads(match.group())
+        l1 = data.get("domain_l1")
+        return l1, data.get("domain_l2"), data.get("industry_tags", [])
+    return None, None, []
+
+
 def classify_ipc_codes(ipc_codes: list) -> Tuple[Optional[str], Optional[str], list]:
     """
     Return (domain_l1, domain_l2, industry_tags) for a list of IPC codes.
@@ -87,15 +333,37 @@ def classify_ipc_codes(ipc_codes: list) -> Tuple[Optional[str], Optional[str], l
             tags = DOMAIN_INDUSTRY_TAGS.get(l1, [])
             return l1, l2, tags
 
-    # None of the codes matched — call Claude for classification
+    # None of the codes matched — call LLM for classification
+    settings = get_settings()
     try:
-        return _classify_with_claude(ipc_codes)
+        if settings.use_miet_gateway:
+            return _classify_with_miet(ipc_codes)
+        if settings.ANTHROPIC_API_KEY:
+            return _classify_with_anthropic(ipc_codes)
     except Exception as exc:
-        logger.warning("Claude classifier failed for %s: %s", ipc_codes, exc)
-        return None, None, []
+        logger.warning("LLM classifier failed for %s: %s", ipc_codes, exc)
+    return None, None, []
 
 
-def _classify_with_claude(
+def _classify_with_miet(ipc_codes: list) -> Tuple[Optional[str], Optional[str], list]:
+    """Classify unknown IPC codes via MIET gateway."""
+    result = llm_gateway.chat_json(
+        "You classify patent IPC codes into technology domains for a marketplace.",
+        (
+            f"IPC codes: {ipc_codes}\n\n"
+            'Return JSON: {"domain_l1": "...", "domain_l2": "...", '
+            '"industry_tags": ["...", "..."]}'
+        ),
+        max_tokens=256,
+    )
+    return (
+        result.get("domain_l1"),
+        result.get("domain_l2"),
+        result.get("industry_tags", []),
+    )
+
+
+def _classify_with_anthropic(
     ipc_codes: list,
 ) -> Tuple[Optional[str], Optional[str], list]:
     """Use Claude with structured output to classify unknown IPC codes."""

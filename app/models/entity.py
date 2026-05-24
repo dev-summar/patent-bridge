@@ -28,6 +28,7 @@ class Entity(Base):
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     name_masked: Mapped[str] = mapped_column(String(50), nullable=False)
     contact_email: Mapped[str] = mapped_column(String(255), nullable=False)
+    password_hash: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     org_type: Mapped[str] = mapped_column(
         Enum(
             "Corporate",

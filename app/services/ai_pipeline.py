@@ -1,12 +1,7 @@
-"""AI pipeline: Claude summariser + TRL inference + OpenAI embeddings.
-
-Uses the Anthropic SDK with prompt caching on the system prompt and
-structured output via tool use for generating patent summaries.
-"""
+"""AI pipeline: patent summarisation, TRL inference, embeddings."""
 
 import logging
-import re
-from datetime import date, datetime
+from datetime import date
 from typing import Any, Dict, List, Optional, Tuple
 
 import anthropic
@@ -14,6 +9,7 @@ import numpy as np
 from openai import OpenAI
 
 from app.config import get_settings
+from app.services import llm_gateway
 
 logger = logging.getLogger(__name__)
 
@@ -71,32 +67,46 @@ def _build_summary_prompt(
     return "\n\n".join(parts)
 
 
-def summarise_patent(
+def _first_claim_text(claims: List[Any]) -> Optional[str]:
+    if not claims:
+        return None
+    raw = claims[0]
+    if isinstance(raw, dict):
+        return raw.get("text") or raw.get("claim") or str(raw)
+    return str(raw)
+
+
+def _summarise_with_miet(
     title: str,
     abstract: Optional[str],
     claims: List[Any],
     ipc_codes: List[str],
 ) -> Tuple[str, str]:
-    """
-    Call Claude to generate short and long summaries for a patent.
+    user_content = _build_summary_prompt(
+        title, abstract, _first_claim_text(claims), ipc_codes
+    )
+    result = llm_gateway.chat_json(
+        SYSTEM_PROMPT,
+        (
+            f"{user_content}\n\n"
+            'Return JSON: {"summary_short": "...", "summary_long": "..."}'
+        ),
+        max_tokens=512,
+    )
+    return result.get("summary_short", ""), result.get("summary_long", "")
 
-    Uses prompt caching on the system prompt and structured output via
-    tool use to get deterministic JSON output.
 
-    Returns (summary_short, summary_long).
-    """
+def _summarise_with_anthropic(
+    title: str,
+    abstract: Optional[str],
+    claims: List[Any],
+    ipc_codes: List[str],
+) -> Tuple[str, str]:
     settings = get_settings()
     client = anthropic.Anthropic(api_key=settings.ANTHROPIC_API_KEY)
-
-    first_claim: Optional[str] = None
-    if claims:
-        raw = claims[0]
-        if isinstance(raw, dict):
-            first_claim = raw.get("text") or raw.get("claim") or str(raw)
-        else:
-            first_claim = str(raw)
-
-    user_content = _build_summary_prompt(title, abstract, first_claim, ipc_codes)
+    user_content = _build_summary_prompt(
+        title, abstract, _first_claim_text(claims), ipc_codes
+    )
 
     response = client.messages.create(
         model="claude-sonnet-4-6",
@@ -120,6 +130,21 @@ def summarise_patent(
 
     logger.warning("Claude did not return structured summaries for patent '%s'", title)
     return "", ""
+
+
+def summarise_patent(
+    title: str,
+    abstract: Optional[str],
+    claims: List[Any],
+    ipc_codes: List[str],
+) -> Tuple[str, str]:
+    """Generate short and long patent summaries via MIET gateway or Anthropic."""
+    settings = get_settings()
+    if settings.use_miet_gateway:
+        return _summarise_with_miet(title, abstract, claims, ipc_codes)
+    if settings.ANTHROPIC_API_KEY:
+        return _summarise_with_anthropic(title, abstract, claims, ipc_codes)
+    raise RuntimeError("Set MIET_GATEWAY_TOKEN or ANTHROPIC_API_KEY in .env")
 
 
 def infer_trl_score(
@@ -214,22 +239,12 @@ def infer_trl_score(
 
 def embed_patent(title: str, abstract: Optional[str], claims: List[Any]) -> List[float]:
     """
-    Generate a 1536-dimension embedding for a patent using OpenAI
-    text-embedding-3-large.
+    Generate a 1536-dimension embedding for a patent.
 
-    Input is the concatenation of title + abstract + first claim, truncated
-    to 2000 characters total.
+    Uses OpenAI when OPENAI_API_KEY is set; otherwise MIET/local feature hashing.
     """
     settings = get_settings()
-    client = OpenAI(api_key=settings.OPENAI_API_KEY)
-
-    first_claim: Optional[str] = None
-    if claims:
-        raw = claims[0]
-        if isinstance(raw, dict):
-            first_claim = raw.get("text") or raw.get("claim") or str(raw)
-        else:
-            first_claim = str(raw)
+    first_claim = _first_claim_text(claims)
 
     text = title
     if abstract:
@@ -238,12 +253,16 @@ def embed_patent(title: str, abstract: Optional[str], claims: List[Any]) -> List
         text += " " + first_claim
     text = text[:2000]
 
-    response = client.embeddings.create(
-        model="text-embedding-3-large",
-        input=text,
-        dimensions=1536,
-    )
-    return response.data[0].embedding
+    if settings.OPENAI_API_KEY and not settings.use_miet_gateway:
+        client = OpenAI(api_key=settings.OPENAI_API_KEY)
+        response = client.embeddings.create(
+            model="text-embedding-3-large",
+            input=text,
+            dimensions=1536,
+        )
+        return response.data[0].embedding
+
+    return llm_gateway.embed_text(text)
 
 
 def compute_portfolio_embedding(embeddings: List[List[float]]) -> List[float]:

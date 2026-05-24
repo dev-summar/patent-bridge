@@ -1,27 +1,138 @@
 """Deal recording and retrieval endpoints."""
 
+import json
 import uuid
 from datetime import datetime, timezone
+from decimal import Decimal
 from typing import Annotated, List
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_db
+from app.api.deps import get_current_entity, get_db
 from app.models.deal import Deal
-from app.models.match import Match, Negotiation
+from app.models.entity import Entity
+from app.models.match import Match, Message, Negotiation
 from app.models.patent import Patent
-from app.schemas.deal import DealCreate, DealListResponse, DealResponse
+from app.schemas.deal import (
+    DealCreate,
+    DealListResponse,
+    DealResponse,
+    LockDealCreate,
+    QuoteCreate,
+    QuoteResponse,
+)
+from app.utils.encryption import encrypt_message
 
 router = APIRouter(tags=["Deals"])
+
+
+async def _get_active_negotiation_for_match(
+    db: AsyncSession, match_id: uuid.UUID, current: Entity
+) -> tuple[Match, Negotiation]:
+    match_stmt = select(Match).where(Match.id == match_id)
+    match_result = await db.execute(match_stmt)
+    match = match_result.scalar_one_or_none()
+    if not match:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Match not found.",
+        )
+    if current.id not in (match.entity_a, match.entity_b):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You are not a party to this match.",
+        )
+    if match.status not in ("mutual", "negotiating"):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Deal actions are available only after mutual Explore.",
+        )
+
+    neg_stmt = (
+        select(Negotiation)
+        .where(Negotiation.match_id == match_id)
+        .where(Negotiation.status == "active")
+        .order_by(Negotiation.started_at.desc())
+    )
+    neg_result = await db.execute(neg_stmt)
+    negotiation = neg_result.scalars().first()
+    if not negotiation:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Active negotiation not found for this match.",
+        )
+    return match, negotiation
+
+
+def _decimal_to_text(value: Decimal | None) -> str | None:
+    return None if value is None else str(value)
+
+
+@router.post("/matches/{match_id}/quote", response_model=QuoteResponse)
+async def send_quote(
+    match_id: uuid.UUID,
+    payload: QuoteCreate,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    current: Annotated[Entity, Depends(get_current_entity)],
+) -> QuoteResponse:
+    """Send an encrypted quote/message inside an active negotiation."""
+    match, negotiation = await _get_active_negotiation_for_match(db, match_id, current)
+    body = {
+        "type": "quote",
+        "amount_inr": _decimal_to_text(payload.amount_inr),
+        "message": payload.message,
+    }
+    msg = Message(
+        negotiation_id=negotiation.id,
+        sender_entity_id=current.id,
+        content_encrypted=encrypt_message(json.dumps(body)),
+    )
+    db.add(msg)
+    match.status = "negotiating"
+    match.updated_at = datetime.now(timezone.utc)
+    await db.flush()
+    await db.refresh(msg)
+    return QuoteResponse(
+        id=msg.id,
+        negotiation_id=negotiation.id,
+        sender_entity_id=current.id,
+        amount_inr=payload.amount_inr,
+        message=payload.message,
+        created_at=msg.created_at,
+    )
+
+
+@router.post("/matches/{match_id}/lock-deal", response_model=DealResponse)
+async def lock_deal(
+    match_id: uuid.UUID,
+    payload: LockDealCreate,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    current: Annotated[Entity, Depends(get_current_entity)],
+) -> DealResponse:
+    """Close the active negotiation using its locked patent IDs."""
+    _, negotiation = await _get_active_negotiation_for_match(db, match_id, current)
+    if not negotiation.patent_ids:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="No patents are locked in this negotiation.",
+        )
+    deal_payload = DealCreate(
+        negotiation_id=negotiation.id,
+        deal_type=payload.deal_type,
+        consideration_inr=payload.consideration_inr,
+        patent_ids=negotiation.patent_ids,
+        notes=payload.notes,
+    )
+    return await record_deal(deal_payload, db, current)
 
 
 @router.post("/deals", response_model=DealResponse, status_code=status.HTTP_201_CREATED)
 async def record_deal(
     payload: DealCreate,
     db: Annotated[AsyncSession, Depends(get_db)],
-    recorded_by: uuid.UUID | None = None,
+    current: Annotated[Entity, Depends(get_current_entity)],
 ) -> DealResponse:
     """
     Record a closed deal.
@@ -85,7 +196,7 @@ async def record_deal(
         consideration_inr=payload.consideration_inr,
         patent_ids=payload.patent_ids,
         closed_at=now,
-        recorded_by=recorded_by,
+        recorded_by=current.id,
         notes=payload.notes,
     )
     db.add(deal)

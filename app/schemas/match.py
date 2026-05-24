@@ -18,6 +18,8 @@ class AnonymizedEntityProfile(BaseModel):
     org_type: str
     entity_type: str
     domains: List[str]
+    primary_domains: List[str] = Field(default_factory=list)
+    extra_domain_count: int = 0
     intent: str
     verified: bool
     portfolio_size: int
@@ -49,9 +51,42 @@ class MatchResponse(BaseModel):
     counterpart_revealed: Optional[RevealedEntityProfile] = None
 
 
+class DiscoverDeckItem(BaseModel):
+    """One discover/swipe card = one technology area within a counterpart portfolio."""
+
+    deck_key: str
+    match_id: uuid.UUID
+    focus_domain: str
+    focus_patent_count: int = 0
+    score: float
+    score_breakdown: MatchScoreBreakdown
+    status: str
+    entity_a_action: Optional[str] = None
+    entity_b_action: Optional[str] = None
+    identity_revealed_at: Optional[datetime] = None
+    counterpart_profile: Optional[AnonymizedEntityProfile] = None
+    counterpart_revealed: Optional[RevealedEntityProfile] = None
+
+
+class MatchDiagnostics(BaseModel):
+    """Why no matches were returned — helps demo and debugging."""
+
+    profile_code: str
+    intent: str
+    patent_total: int = 0
+    patents_completed: int = 0
+    patents_failed: int = 0
+    patents_pending: int = 0
+    has_portfolio_embedding: bool = False
+    eligible_counterparts: int = 0
+    hints: List[str] = Field(default_factory=list)
+
+
 class MatchListResponse(BaseModel):
     matches: List[MatchResponse]
     total: int
+    deck: List[DiscoverDeckItem] = Field(default_factory=list)
+    diagnostics: Optional[MatchDiagnostics] = None
 
 
 class MatchActionRequest(BaseModel):

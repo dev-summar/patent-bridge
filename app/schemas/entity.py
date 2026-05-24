@@ -2,11 +2,11 @@ import uuid
 from datetime import datetime
 from typing import List, Optional
 
-from pydantic import BaseModel, EmailStr, Field, field_validator, model_config
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 
 
 class EntityCreate(BaseModel):
-    model_config = model_config = {"str_strip_whitespace": True}
+    model_config = ConfigDict(str_strip_whitespace=True)
 
     name: str = Field(..., min_length=2, max_length=255)
     contact_email: str = Field(..., description="Contact email address")

@@ -1,0 +1,15 @@
+{
+  "patents": [
+    {
+      "patent_no": "UNI-2024-0001",
+      "title": "Novel Drug Delivery System Using Lipid Nanoparticles",
+      "abstract": "A lipid nanoparticle-based drug delivery system for targeted delivery of chemotherapeutic agents to tumor cells.",
+      "domain_l1": "Pharma"
+    },
+    {
+      "patent_no": "UNI-2024-0002",
+      "title": "CRISPR-Based Gene Editing for Hemoglobin Disorders",
+      "abstract": "A CRISPR platform for correcting beta-globin mutations in patient stem cells."
+    }
+  ]
+}

@@ -15,37 +15,108 @@ branch_labels = None
 depends_on = None
 
 
+def _create_enum(name: str, values_sql: str) -> None:
+    """Create a PostgreSQL enum if it does not already exist."""
+    op.execute(
+        sa.text(f"""
+DO $do$
+BEGIN
+    CREATE TYPE {name} AS ENUM ({values_sql});
+EXCEPTION
+    WHEN duplicate_object THEN NULL;
+END
+$do$;
+""")
+)
+
+
 def upgrade() -> None:
     # Enable extensions
     op.execute("CREATE EXTENSION IF NOT EXISTS vector")
     op.execute('CREATE EXTENSION IF NOT EXISTS "uuid-ossp"')
 
-    # Enums
-    op.execute(
-        "CREATE TYPE entity_org_type AS ENUM "
-        "('Corporate', 'University', 'Startup', 'ResearchLab', 'NGO')"
+    # Enums (safe on re-run if a previous migrate failed midway)
+    _create_enum(
+        "entity_org_type",
+        "'Corporate', 'University', 'Startup', 'ResearchLab', 'NGO'",
     )
-    op.execute(
-        "CREATE TYPE entity_type AS ENUM ('Public', 'GovtFunded', 'Private')"
+    _create_enum("entity_type", "'Public', 'GovtFunded', 'Private'")
+    _create_enum("entity_intent", "'sell', 'buy', 'license', 'collaborate'")
+    _create_enum(
+        "match_status",
+        "'pending', 'exploring', 'mutual', 'negotiating', 'closed', 'passed'",
     )
-    op.execute(
-        "CREATE TYPE entity_intent AS ENUM ('sell', 'buy', 'license', 'collaborate')"
+    _create_enum(
+        "patent_status",
+        "'active', 'in_negotiation', 'locked', 'sold', 'licensed'",
     )
-    op.execute(
-        "CREATE TYPE match_status AS ENUM "
-        "('pending', 'exploring', 'mutual', 'negotiating', 'closed', 'passed')"
+    _create_enum(
+        "processing_status",
+        "'queued', 'processing', 'completed', 'failed'",
     )
-    op.execute(
-        "CREATE TYPE patent_status AS ENUM "
-        "('active', 'in_negotiation', 'locked', 'sold', 'licensed')"
+    _create_enum(
+        "deal_type",
+        "'sale', 'license', 'joint_venture', 'collaboration'",
     )
-    op.execute(
-        "CREATE TYPE processing_status AS ENUM "
-        "('queued', 'processing', 'completed', 'failed')"
+
+    entity_org_enum = postgresql.ENUM(
+        "Corporate",
+        "University",
+        "Startup",
+        "ResearchLab",
+        "NGO",
+        name="entity_org_type",
+        create_type=False,
     )
-    op.execute(
-        "CREATE TYPE deal_type AS ENUM "
-        "('sale', 'license', 'joint_venture', 'collaboration')"
+    entity_type_enum = postgresql.ENUM(
+        "Public",
+        "GovtFunded",
+        "Private",
+        name="entity_type",
+        create_type=False,
+    )
+    intent_enum = postgresql.ENUM(
+        "sell",
+        "buy",
+        "license",
+        "collaborate",
+        name="entity_intent",
+        create_type=False,
+    )
+    patent_status_enum = postgresql.ENUM(
+        "active",
+        "in_negotiation",
+        "locked",
+        "sold",
+        "licensed",
+        name="patent_status",
+        create_type=False,
+    )
+    processing_status_enum = postgresql.ENUM(
+        "queued",
+        "processing",
+        "completed",
+        "failed",
+        name="processing_status",
+        create_type=False,
+    )
+    match_status_enum = postgresql.ENUM(
+        "pending",
+        "exploring",
+        "mutual",
+        "negotiating",
+        "closed",
+        "passed",
+        name="match_status",
+        create_type=False,
+    )
+    deal_type_enum = postgresql.ENUM(
+        "sale",
+        "license",
+        "joint_venture",
+        "collaboration",
+        name="deal_type",
+        create_type=False,
     )
 
     # entities table
@@ -61,36 +132,19 @@ def upgrade() -> None:
         sa.Column("name", sa.String(255), nullable=False),
         sa.Column("name_masked", sa.String(50), nullable=False),
         sa.Column("contact_email", sa.String(255), nullable=False),
-        sa.Column(
-            "org_type",
-            sa.Enum(
-                "Corporate",
-                "University",
-                "Startup",
-                "ResearchLab",
-                "NGO",
-                name="entity_org_type",
-            ),
-            nullable=False,
-        ),
-        sa.Column(
-            "entity_type",
-            sa.Enum("Public", "GovtFunded", "Private", name="entity_type"),
-            nullable=False,
-        ),
+        sa.Column("org_type", entity_org_enum, nullable=False),
+        sa.Column("entity_type", entity_type_enum, nullable=False),
         sa.Column(
             "domains",
             postgresql.ARRAY(sa.Text),
             server_default="{}",
             nullable=False,
         ),
-        sa.Column(
-            "intent",
-            sa.Enum("sell", "buy", "license", "collaborate", name="entity_intent"),
-            nullable=False,
-        ),
+        sa.Column("intent", intent_enum, nullable=False),
         sa.Column("verified", sa.Boolean, server_default="false", nullable=False),
-        sa.Column("portfolio_embedding", sa.Text, nullable=True),  # stored as text, cast by pgvector
+        sa.Column(
+            "portfolio_embedding", sa.Text, nullable=True
+        ),  # stored as text, cast by pgvector
         sa.Column("portfolio_updated_at", sa.TIMESTAMP(timezone=True), nullable=True),
         sa.Column(
             "created_at",
@@ -108,8 +162,7 @@ def upgrade() -> None:
 
     # Use raw SQL for vector columns to avoid ORM type issues
     op.execute(
-        "ALTER TABLE entities "
-        "DROP COLUMN IF EXISTS portfolio_embedding"
+        "ALTER TABLE entities DROP COLUMN IF EXISTS portfolio_embedding"
     )
     op.execute(
         "ALTER TABLE entities ADD COLUMN portfolio_embedding vector(1536)"
@@ -159,26 +212,13 @@ def upgrade() -> None:
         sa.Column("trl_score", sa.Integer, nullable=True),
         sa.Column(
             "status",
-            sa.Enum(
-                "active",
-                "in_negotiation",
-                "locked",
-                "sold",
-                "licensed",
-                name="patent_status",
-            ),
+            patent_status_enum,
             server_default="active",
             nullable=False,
         ),
         sa.Column(
             "processing_status",
-            sa.Enum(
-                "queued",
-                "processing",
-                "completed",
-                "failed",
-                name="processing_status",
-            ),
+            processing_status_enum,
             server_default="queued",
             nullable=False,
         ),
@@ -221,21 +261,15 @@ def upgrade() -> None:
         sa.Column("trl_score", sa.Float, server_default="0", nullable=False),
         sa.Column(
             "status",
-            sa.Enum(
-                "pending",
-                "exploring",
-                "mutual",
-                "negotiating",
-                "closed",
-                "passed",
-                name="match_status",
-            ),
+            match_status_enum,
             server_default="pending",
             nullable=False,
         ),
         sa.Column("entity_a_action", sa.String(20), nullable=True),
         sa.Column("entity_b_action", sa.String(20), nullable=True),
-        sa.Column("identity_revealed_at", sa.TIMESTAMP(timezone=True), nullable=True),
+        sa.Column(
+            "identity_revealed_at", sa.TIMESTAMP(timezone=True), nullable=True
+        ),
         sa.Column("cooling_until", sa.TIMESTAMP(timezone=True), nullable=True),
         sa.Column(
             "created_at",
@@ -273,7 +307,9 @@ def upgrade() -> None:
         ),
         sa.Column("status", sa.String(30), server_default="active", nullable=False),
         sa.Column("nda_signed_at", sa.TIMESTAMP(timezone=True), nullable=True),
-        sa.Column("concluded_at", sa.TIMESTAMP(timezone=True), nullable=True),
+        sa.Column(
+            "concluded_at", sa.TIMESTAMP(timezone=True), nullable=True
+        ),
         sa.Column(
             "patent_ids",
             postgresql.ARRAY(postgresql.UUID(as_uuid=True)),
@@ -315,17 +351,7 @@ def upgrade() -> None:
             primary_key=True,
         ),
         sa.Column("negotiation_id", postgresql.UUID(as_uuid=True), nullable=False),
-        sa.Column(
-            "deal_type",
-            sa.Enum(
-                "sale",
-                "license",
-                "joint_venture",
-                "collaboration",
-                name="deal_type",
-            ),
-            nullable=False,
-        ),
+        sa.Column("deal_type", deal_type_enum, nullable=False),
         sa.Column("consideration_inr", sa.Numeric(15, 2), nullable=True),
         sa.Column(
             "patent_ids",

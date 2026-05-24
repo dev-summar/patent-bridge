@@ -1,0 +1,228 @@
+/* Clean workflow UI — Patents & Discover */
+
+.flow-steps {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.65rem;
+  margin: 0 0 1.25rem;
+}
+
+.flow-step {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  padding: 0.75rem 0.85rem;
+  border-radius: 12px;
+  background: #fffaf1;
+  border: 1px solid var(--border);
+  box-shadow: 0 8px 22px rgba(15, 23, 42, 0.04);
+}
+
+.flow-step-num {
+  font-size: 0.68rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+
+.flow-step strong {
+  font-size: 0.88rem;
+  line-height: 1.25;
+  color: var(--text);
+}
+
+.flow-step span {
+  font-size: 0.78rem;
+  color: var(--muted);
+  line-height: 1.35;
+}
+
+.quick-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+  margin-bottom: 0.75rem;
+}
+
+.quick-actions .btn-primary {
+  flex: 1 1 auto;
+  min-width: 10rem;
+}
+
+.status-banner {
+  font-size: 0.85rem;
+  padding: 0.65rem 0.85rem;
+  border-radius: 10px;
+  margin-bottom: 1rem;
+  border: 1px solid var(--border);
+  background: #eff6ff;
+  color: #1d4ed8;
+}
+
+.status-banner.success {
+  background: #ecfdf5;
+  border-color: rgba(21, 128, 61, 0.22);
+  color: #166534;
+}
+
+.status-banner.warn {
+  background: #fffbeb;
+  border-color: rgba(180, 83, 9, 0.22);
+  color: #92400e;
+}
+
+.status-banner[hidden] {
+  display: none !important;
+}
+
+details.flow-advanced {
+  margin-top: 1rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+
+details.flow-advanced summary {
+  cursor: pointer;
+  padding: 0.75rem 1rem;
+  font-size: 0.88rem;
+  font-weight: 600;
+  color: var(--text);
+  background: #f8fafc;
+  list-style: none;
+}
+
+details.flow-advanced summary::-webkit-details-marker {
+  display: none;
+}
+
+details.flow-advanced summary::after {
+  content: "Show";
+  float: right;
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--accent);
+}
+
+details.flow-advanced[open] summary::after {
+  content: "Hide";
+}
+
+details.flow-advanced .flow-advanced-body {
+  padding: 1rem;
+  border-top: 1px solid var(--border);
+  background: #fff;
+}
+
+.patent-list-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 0.75rem;
+}
+
+.patent-list-header h3 {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.patent-list-count {
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+.patent-cards {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+}
+
+.patent-card {
+  padding: 0.9rem 1rem;
+  border-radius: 12px;
+  background: #fff;
+  border: 1px solid var(--border);
+  transition: border-color 0.15s ease;
+}
+
+.patent-card:hover {
+  border-color: rgba(15, 118, 110, 0.28);
+  box-shadow: 0 10px 28px rgba(15, 23, 42, 0.06);
+}
+
+.patent-card-top {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 0.5rem;
+  margin-bottom: 0.45rem;
+}
+
+.patent-card-id {
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--accent);
+  word-break: break-all;
+}
+
+.patent-card-title {
+  font-size: 0.9rem;
+  font-weight: 600;
+  line-height: 1.35;
+  margin: 0 0 0.5rem;
+  color: var(--text);
+}
+
+.patent-card-summary {
+  font-size: 0.82rem;
+  color: var(--muted);
+  line-height: 1.45;
+  margin: 0 0 0.6rem;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.patent-card-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  align-items: center;
+}
+
+.patent-card-tags .tag.domain {
+  font-weight: 700;
+}
+
+.patent-card-tags .tag.domain-missing {
+  background: #fffbeb;
+  color: #92400e;
+  border: 1px dashed rgba(180, 83, 9, 0.32);
+}
+
+.patent-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin-top: 0.65rem;
+  padding-top: 0.55rem;
+  border-top: 1px solid var(--border);
+}
+
+/* Discover panel — see match-swipe.css */
+.panel-matches-discover #entityChipsMatches {
+  display: none;
+}
+
+@media (max-width: 640px) {
+  .flow-steps {
+    grid-template-columns: 1fr;
+  }
+}

@@ -18,6 +18,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.entity import Entity
 from app.models.match import Match
 from app.models.patent import Patent
+from app.services.portfolio_domains import (
+    fetch_patent_domain_sets,
+    patent_domain_overlap_score,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -52,6 +56,10 @@ def domain_overlap_jaccard(domains_a: List[str], domains_b: List[str]) -> float:
     intersection = len(set_a & set_b)
     union = len(set_a | set_b)
     return intersection / union if union > 0 else 0.0
+
+
+def _clean_domains(domains: List[str]) -> set[str]:
+    return {str(d).strip() for d in domains or [] if d and str(d).strip()}
 
 
 def trl_compatibility_score(
@@ -116,16 +124,12 @@ async def find_matches(
     3. Filter by intent complementarity and patent availability.
     4. Return top_k results with score breakdown.
     """
-    if entity.portfolio_embedding is None:
-        # Cannot match without portfolio embedding
-        return []
-
     complementary = COMPLEMENTARY_INTENTS.get(entity.intent, set())
     if not complementary:
         return []
 
-    # Step 1: ANN search — fetch top 50 candidates by cosine distance
-    # pgvector returns distance (lower = closer), we convert to similarity
+    # Step 1: prefer ANN search when the requester has an embedding. Buyers with
+    # no patents can still match from PostgreSQL domains/profile below.
     if entity.portfolio_embedding is not None:
         embedding_str = "[" + ",".join(str(x) for x in entity.portfolio_embedding) + "]"
         ann_stmt = text(
@@ -137,7 +141,7 @@ async def find_matches(
                 1 - (e.portfolio_embedding <=> CAST(:embedding AS vector)) AS cosine_sim
             FROM entities e
             WHERE e.id != :entity_id
-              AND e.intent = ANY(CAST(:intents AS text[]))
+              AND e.intent::text = ANY(CAST(:intents AS text[]))
               AND e.portfolio_embedding IS NOT NULL
             ORDER BY e.portfolio_embedding <=> CAST(:embedding AS vector)
             LIMIT 50
@@ -153,19 +157,32 @@ async def find_matches(
         )
         candidates_raw = result.fetchall()
     else:
-        return []
+        candidates_stmt = (
+            select(Entity.id, Entity.intent, Entity.domains)
+            .where(Entity.id != entity.id)
+            .where(Entity.intent.in_(complementary))
+            .limit(50)
+        )
+        result = await db.execute(candidates_stmt)
+        candidates_raw = [(row[0], row[1], row[2], 0.5) for row in result.fetchall()]
 
     if not candidates_raw:
         return []
 
     # Collect candidate entity IDs for batch loading
     candidate_ids = [row[0] for row in candidates_raw]
-    cosine_sim_map = {row[0]: float(row[2]) for row in candidates_raw}
+    cosine_sim_map = {row[0]: float(row[3]) for row in candidates_raw}
 
     # Batch-load full entity records
     entities_stmt = select(Entity).where(Entity.id.in_(candidate_ids))
     entities_result = await db.execute(entities_stmt)
     candidate_entities = {e.id: e for e in entities_result.scalars().all()}
+
+    # Patent-level domain sets (handles large multi-domain university portfolios)
+    all_ids = [entity.id, *candidate_ids]
+    patent_domain_sets = await fetch_patent_domain_sets(db, all_ids)
+    source_patent_domains = patent_domain_sets.get(entity.id, set())
+    source_domains = source_patent_domains or _clean_domains(entity.domains)
 
     # Source entity TRL
     entity_avg_trl = await _get_avg_trl(db, entity.id)
@@ -177,8 +194,16 @@ async def find_matches(
         if await _has_all_patents_locked(db, cand_id):
             continue
 
-        semantic_sim = cosine_sim_map.get(cand_id, 0.0)
-        domain_sim = domain_overlap_jaccard(entity.domains, candidate.domains)
+        # Neutral semantic score when no embedding search was possible.
+        semantic_sim = cosine_sim_map.get(cand_id, 0.5)
+        cand_patent_domains = patent_domain_sets.get(cand_id, set())
+        cand_domains = cand_patent_domains or _clean_domains(candidate.domains)
+        if source_domains and cand_domains:
+            domain_sim = patent_domain_overlap_score(
+                source_domains, cand_domains
+            )
+        else:
+            domain_sim = domain_overlap_jaccard(entity.domains, candidate.domains)
         intent_sim = intent_alignment_score(entity.intent, candidate.intent)
         cand_avg_trl = await _get_avg_trl(db, cand_id)
         trl_sim = trl_compatibility_score(entity_avg_trl, cand_avg_trl)

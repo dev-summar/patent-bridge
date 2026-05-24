@@ -19,14 +19,26 @@ lib64/
 .venv/
 venv/
 env/
+.mypy_cache/
+.ruff_cache/
+.pyre/
+.tox/
 
 # Environment
 .env
 .env.local
 .env.*.local
+!.env.example
 
 # Alembic
 alembic/versions/*.pyc
+
+# Frontend
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
 
 # IDE
 .vscode/
@@ -40,6 +52,28 @@ Thumbs.db
 
 # Docker
 *.log
+docker-data/
+postgres-data/
+
+# Database exports / local data
+*.dump
+*.backup
+*.bak
+*.sqlite
+*.sqlite3
+*.db
+pgdata/
+postgres_data/
+
+# Runtime / generated files
+tmp/
+temp/
+uploads/
+media/
+*.pid
+*.seed
+*.local
+coverage.xml
 
 # Testing
 .pytest_cache/

@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from typing import Annotated, List
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_db
@@ -16,22 +16,29 @@ from app.schemas.match import (
     AnonymizedEntityProfile,
     MatchActionRequest,
     MatchDetailResponse,
+    MatchDiagnostics,
     MatchListResponse,
     MatchResponse,
     MatchScoreBreakdown,
     RevealedEntityProfile,
 )
 from app.services import matching as matching_svc
+from app.services.discover_deck import build_discover_deck, expand_buyer_interest_domains
+from app.services.matching import COMPLEMENTARY_INTENTS
+from app.services.portfolio_domains import primary_domains_for_profile
 
 router = APIRouter(tags=["Matches"])
 
 
 def _build_anon_profile(entity: Entity, portfolio_size: int) -> AnonymizedEntityProfile:
+    primary, extra = primary_domains_for_profile(entity.domains or [])
     return AnonymizedEntityProfile(
         profile_code=entity.profile_code,
         org_type=entity.org_type,
         entity_type=entity.entity_type,
         domains=entity.domains,
+        primary_domains=primary,
+        extra_domain_count=extra,
         intent=entity.intent,
         verified=entity.verified,
         portfolio_size=portfolio_size,
@@ -39,17 +46,92 @@ def _build_anon_profile(entity: Entity, portfolio_size: int) -> AnonymizedEntity
 
 
 def _build_revealed_profile(entity: Entity, portfolio_size: int) -> RevealedEntityProfile:
+    primary, extra = primary_domains_for_profile(entity.domains or [])
     return RevealedEntityProfile(
         id=entity.id,
         profile_code=entity.profile_code,
         org_type=entity.org_type,
         entity_type=entity.entity_type,
         domains=entity.domains,
+        primary_domains=primary,
+        extra_domain_count=extra,
         intent=entity.intent,
         verified=entity.verified,
         portfolio_size=portfolio_size,
         name=entity.name,
         contact_email=entity.contact_email,
+    )
+
+
+async def _build_match_diagnostics(
+    db: AsyncSession, entity: Entity
+) -> MatchDiagnostics:
+    """Explain why matching may return zero results."""
+    p_stmt = select(Patent).where(Patent.entity_id == entity.id)
+    p_result = await db.execute(p_stmt)
+    patents = list(p_result.scalars().all())
+
+    completed = [p for p in patents if p.processing_status == "completed"]
+    failed = [p for p in patents if p.processing_status == "failed"]
+    pending = [
+        p
+        for p in patents
+        if p.processing_status not in ("completed", "failed")
+    ]
+
+    complementary = COMPLEMENTARY_INTENTS.get(entity.intent, set())
+    eligible = 0
+    if complementary:
+        all_entities = await db.execute(select(Entity).where(Entity.id != entity.id))
+        for other in all_entities.scalars().all():
+            if other.intent in complementary:
+                eligible += 1
+
+    hints: List[str] = []
+    if not patents:
+        if entity.intent in ("buy", "license") and entity.domains:
+            hints.append(
+                "This buyer has no patents, so matching is using profile focus domains."
+            )
+        else:
+            hints.append(
+                "This entity has no patents. Add focus domains on the account, or ingest patents for portfolio matching."
+            )
+    elif not completed:
+        hints.append(
+            f"Wait for AI processing ({len(pending)} pending, {len(failed)} failed). "
+            "Processing now runs inside the API process; check API logs if this stays pending."
+        )
+    elif entity.portfolio_embedding is None:
+        hints.append(
+            "Portfolio vector is missing. Discover can still use domain/profile matching, but AI vector matching will improve results."
+        )
+    elif eligible == 0:
+        hints.append(
+            f"No other entities with intent in {sorted(complementary)} and a ready portfolio. "
+            "Register a seller (sell) + buyer (buy) pair and complete AI on both."
+        )
+    else:
+        hints.append(
+            f"{eligible} eligible counterpart(s) exist — matching uses patent-level domains "
+            "(large university portfolios are OK). Refresh Discover."
+        )
+
+    if entity.intent == "license":
+        hints.append(
+            "Tip: for clearest demos, use a university with intent sell vs pharma with intent buy."
+        )
+
+    return MatchDiagnostics(
+        profile_code=entity.profile_code,
+        intent=entity.intent,
+        patent_total=len(patents),
+        patents_completed=len(completed),
+        patents_failed=len(failed),
+        patents_pending=len(pending),
+        has_portfolio_embedding=entity.portfolio_embedding is not None,
+        eligible_counterparts=eligible,
+        hints=hints,
     )
 
 
@@ -69,6 +151,8 @@ async def _match_to_response(
     requesting_entity_id: uuid.UUID,
     counterpart_entity: Entity,
 ) -> MatchResponse:
+    await db.refresh(match)
+    await db.refresh(counterpart_entity)
     cp_size = await _portfolio_size(db, counterpart_entity.id)
     is_revealed = (
         match.status in ("mutual", "negotiating", "closed")
@@ -119,6 +203,8 @@ async def get_entity_matches(
     scored = await matching_svc.find_matches(db, entity, top_k=10)
 
     responses: List[MatchResponse] = []
+    pairs: List[tuple] = []
+    seen_match_ids: set[uuid.UUID] = set()
     for item in scored:
         counterpart: Entity = item["entity"]
         score_data = {
@@ -131,9 +217,47 @@ async def get_entity_matches(
         match = await matching_svc.upsert_match(db, entity_id, counterpart.id, score_data)
         resp = await _match_to_response(db, match, entity_id, counterpart)
         responses.append(resp)
+        pairs.append((resp, counterpart, match))
+        seen_match_ids.add(match.id)
+
+    # Include existing inbound/outbound interest even when the counterpart has no
+    # portfolio embedding (for example, a startup buyer with no patents).
+    existing_stmt = (
+        select(Match)
+        .where(or_(Match.entity_a == entity_id, Match.entity_b == entity_id))
+        .where(Match.status.in_(["exploring", "mutual", "negotiating"]))
+        .order_by(Match.updated_at.desc())
+    )
+    existing_result = await db.execute(existing_stmt)
+    for match in existing_result.scalars().all():
+        if match.id in seen_match_ids:
+            continue
+        counterpart_id = match.entity_b if match.entity_a == entity_id else match.entity_a
+        cp_stmt = select(Entity).where(Entity.id == counterpart_id)
+        cp_result = await db.execute(cp_stmt)
+        counterpart = cp_result.scalar_one_or_none()
+        if counterpart is None:
+            continue
+        resp = await _match_to_response(db, match, entity_id, counterpart)
+        responses.append(resp)
+        pairs.append((resp, counterpart, match))
+        seen_match_ids.add(match.id)
+
+    diagnostics = None
+    if not responses:
+        diagnostics = await _build_match_diagnostics(db, entity)
+
+    # Build deck before commit — expired ORM rows trigger MissingGreenlet on lazy loads.
+    deck = await build_discover_deck(db, entity, pairs) if pairs else []
 
     await db.commit()
-    return MatchListResponse(matches=responses, total=len(responses))
+
+    return MatchListResponse(
+        matches=responses,
+        total=len(responses),
+        deck=deck,
+        diagnostics=diagnostics,
+    )
 
 
 @router.post("/matches/{match_id}/action", response_model=MatchResponse)
@@ -247,6 +371,14 @@ async def _lock_patents_for_negotiation(
     domains_a = {p.domain_l1 for p in patents_a if p.domain_l1}
     domains_b = {p.domain_l1 for p in patents_b if p.domain_l1}
     shared_domains = domains_a & domains_b
+
+    if not shared_domains:
+        ent_stmt = select(Entity).where(Entity.id.in_([entity_a_id, entity_b_id]))
+        ent_result = await db.execute(ent_stmt)
+        entities = {e.id: e for e in ent_result.scalars().all()}
+        interest_a = expand_buyer_interest_domains(entities.get(entity_a_id).domains or [])
+        interest_b = expand_buyer_interest_domains(entities.get(entity_b_id).domains or [])
+        shared_domains = (domains_a & interest_b) | (domains_b & interest_a)
 
     locked_ids: List[uuid.UUID] = []
     now = datetime.now(timezone.utc)

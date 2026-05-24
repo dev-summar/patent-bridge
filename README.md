@@ -1,13 +1,16 @@
 # PatentBridge
 
-PatentBridge is an AI-powered patent IP marketplace backend built with FastAPI, PostgreSQL + pgvector, Celery, and the Anthropic/OpenAI APIs.
+PatentBridge is an AI-powered patent IP marketplace backend built with FastAPI, PostgreSQL + pgvector, and the Anthropic/OpenAI APIs.
+
+## Deployment
+
+See [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) for GitHub, Vercel frontend, Supabase, and backend deployment steps.
 
 ## Architecture overview
 
 ```
 FastAPI (async)  ←→  PostgreSQL 16 + pgvector
-                 ←→  Redis (Celery broker + result backend)
-                 ←→  Celery workers (AI pipeline tasks)
+                 ←→  In-process FastAPI background tasks
                  ←→  Anthropic Claude (patent summarisation, domain classification)
                  ←→  OpenAI text-embedding-3-large (semantic embeddings)
 ```
@@ -51,6 +54,40 @@ docker compose exec api alembic upgrade head
 
 ---
 
+## Supabase (hosted PostgreSQL)
+
+No data migration from another database is required — use a fresh Supabase project.
+
+1. In **Supabase → SQL Editor**, run:
+
+```sql
+CREATE EXTENSION IF NOT EXISTS vector;
+CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
+```
+
+2. Copy `.env.example` to `.env` and set your Supabase URLs (add `+asyncpg` / `+psycopg2` prefixes):
+
+```env
+DATABASE_URL=postgresql+asyncpg://postgres.hlrufxnpeuaeqbwuywvh:YOUR_PASSWORD@aws-1-ap-northeast-1.pooler.supabase.com:6543/postgres?pgbouncer=true
+SYNC_DATABASE_URL=postgresql+psycopg2://postgres.hlrufxnpeuaeqbwuywvh:YOUR_PASSWORD@aws-1-ap-northeast-1.pooler.supabase.com:5432/postgres
+```
+
+3. Create tables once:
+
+```bash
+alembic upgrade head
+```
+
+4. Start the API:
+
+```bash
+uvicorn app.main:app --reload --port 8000
+```
+
+Re-register MIET accounts and re-import patents via the app or `scripts/setup-miet-pi360.py` (fresh DB).
+
+---
+
 ## Local development (without Docker)
 
 ```bash
@@ -58,12 +95,9 @@ python -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
 
-# Start Postgres and Redis separately (e.g. via Homebrew or Docker)
+# Start Postgres separately
 alembic upgrade head
 uvicorn app.main:app --reload --port 8000
-
-# In a separate terminal: start Celery worker
-celery -A app.workers.celery_app worker --loglevel=info
 ```
 
 ---
@@ -73,10 +107,7 @@ celery -A app.workers.celery_app worker --loglevel=info
 | Variable | Required | Description |
 |---|---|---|
 | `DATABASE_URL` | Yes | Async PostgreSQL URL (`postgresql+asyncpg://...`) |
-| `SYNC_DATABASE_URL` | Yes | Sync PostgreSQL URL for Alembic + Celery (`postgresql+psycopg2://...`) |
-| `REDIS_URL` | Yes | Redis connection URL |
-| `CELERY_BROKER_URL` | Yes | Celery broker URL (same as Redis) |
-| `CELERY_RESULT_BACKEND` | Yes | Celery result backend URL |
+| `SYNC_DATABASE_URL` | Yes | Sync PostgreSQL URL for Alembic + background processing (`postgresql+psycopg2://...`) |
 | `ANTHROPIC_API_KEY` | Yes | Anthropic API key for Claude |
 | `OPENAI_API_KEY` | Yes | OpenAI API key for embeddings |
 | `ENCRYPTION_KEY` | Yes | Fernet key for message encryption (generate with `Fernet.generate_key()`) |
@@ -279,6 +310,6 @@ patentbridge/
     ├── schemas/         # Pydantic v2 request/response schemas
     ├── api/v1/          # Route handlers (entities, patents, matches, deals)
     ├── services/        # Business logic (AI pipeline, matching, classifier, IPO client)
-    ├── workers/         # Celery app + tasks
+    ├── workers/         # In-process background tasks
     └── utils/           # Encryption utilities
 ```
