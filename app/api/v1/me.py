@@ -3,7 +3,7 @@
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -255,11 +255,18 @@ async def reset_my_match_actions(
 async def my_matches(
     current: Annotated[Entity, Depends(get_current_entity)],
     db: Annotated[AsyncSession, Depends(get_db)],
+    deck_limit: Annotated[int, Query(ge=1, le=24)] = 12,
+    deck_offset: Annotated[int, Query(ge=0)] = 0,
 ) -> MatchListResponse:
     """Step 5: Auto-match ranked list for your portfolio."""
     from app.api.v1.matches import get_entity_matches
 
-    return await get_entity_matches(current.id, db)
+    return await get_entity_matches(
+        current.id,
+        db,
+        deck_limit=deck_limit,
+        deck_offset=deck_offset,
+    )
 
 
 @router.post("/matches/{match_id}/action", response_model=MatchResponse)

@@ -4,13 +4,13 @@
 
 const ICON_PASS = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg>`;
 const ICON_HEART = `<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg>`;
-const ICON_INFO = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg>`;
+const ICON_STAR = `<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2.6l2.93 5.93 6.55.95-4.74 4.62 1.12 6.52L12 17.54l-5.86 3.08 1.12-6.52-4.74-4.62 6.55-.95L12 2.6z"/></svg>`;
 
 const PASSED_SLICES_KEY = "patentbridge_passed_slices";
 const SCORE_RING_R = 42;
 const SCORE_RING_C = 2 * Math.PI * SCORE_RING_R;
 
-let discoverState = { matches: [], index: 0, busy: false };
+let discoverState = { matches: [], index: 0, busy: false, hasMore: false, loadingMore: false };
 
 function escapeHtml(s) {
   return String(s)
@@ -59,6 +59,24 @@ function avatarInitials(cp, revealed) {
       .toUpperCase();
   }
   return ((cp.org_type || "O")[0] || "?").toUpperCase();
+}
+
+function orgDisplayName(cp, revealed) {
+  if (revealed && cp.name) return cp.name;
+  if ((cp.org_type || "").toLowerCase().includes("university")) return "University IP";
+  if ((cp.org_type || "").toLowerCase().includes("startup")) return "Startup buyer";
+  if ((cp.org_type || "").toLowerCase().includes("corporate")) return "Corporate buyer";
+  return cp.org_type || "Patent partner";
+}
+
+function ratingForCard(m) {
+  const pct = Math.max(20, Math.min(50, Math.round((m.score || 0) * 100)));
+  return (4.5 + ((pct - 20) / 30) * 0.4).toFixed(1);
+}
+
+function renderStars(rating) {
+  const filled = Math.round(Number(rating));
+  return Array.from({ length: 5 }, (_, i) => `<span class="${i < filled ? "is-filled" : ""}">★</span>`).join("");
 }
 
 function intentLabel(intent) {
@@ -121,20 +139,29 @@ function buildDiscoverCardInner(m) {
   const focusDomain = m.focus_domain || cp.primary_domains?.[0] || "";
   const focusCount =
     typeof m.focus_patent_count === "number" ? m.focus_patent_count : cp.portfolio_size ?? 0;
-  const pct = Math.round((m.score || 0) * 100);
+  const pct = Math.max(20, Math.min(50, Math.round((m.score || 0) * 100)));
   const isBuyerLead = focusCount === 0 && ["buy", "license"].includes(cp.intent) && m.status === "exploring";
+  const patentTitle = m.focus_title ? escapeHtml(m.focus_title) : "";
+  const patentSummary = m.focus_summary ? escapeHtml(m.focus_summary) : "";
+  const orgName = escapeHtml(orgDisplayName(cp, revealed));
+  const patentId = escapeHtml(m.patent_no || (m.patent_id ? String(m.patent_id).slice(0, 8).toUpperCase() : cp.profile_code || "PB-DECK"));
+  const rating = ratingForCard(m);
   const title = revealed
-    ? escapeHtml(cp.name || cp.profile_code || "Partner")
+    ? patentTitle || escapeHtml(cp.name || cp.profile_code || "Partner")
     : isBuyerLead
       ? "Interested buyer"
+      : patentTitle
+      ? patentTitle
       : focusDomain
       ? escapeHtml(focusDomain)
       : "Anonymous portfolio";
   const subtitle = revealed
-    ? `${escapeHtml(cp.profile_code || "")} · ${escapeHtml(focusDomain || "portfolio")}`
+    ? `${escapeHtml(cp.name || cp.profile_code || "Partner")} · ${escapeHtml(focusDomain || "portfolio")}`
     : isBuyerLead
       ? `${escapeHtml(cp.org_type || "Organisation")} wants to acquire or license IP`
-    : `${escapeHtml(cp.org_type || "Organisation")} · ${focusCount} patent${focusCount === 1 ? "" : "s"} in slice`;
+    : patentSummary
+      ? patentSummary
+      : `${escapeHtml(cp.org_type || "Organisation")} · ${focusCount} patent${focusCount === 1 ? "" : "s"} in match`;
   const breakdown =
     typeof window.renderAlgorithmBreakdown === "function"
       ? window.renderAlgorithmBreakdown(m.score_breakdown, m.score)
@@ -146,50 +173,35 @@ function buildDiscoverCardInner(m) {
     <div class="discover-swipe-fade discover-swipe-fade--like" aria-hidden="true"></div>
     <div class="discover-stamp pass">PASS</div>
     <div class="discover-stamp explore">LIKE</div>
-    <div class="discover-card-hero">
-      <div class="discover-card-hero-bg ${orgHeroClass(cp.org_type)}"></div>
-      <div class="discover-card-hero-shine" aria-hidden="true"></div>
-      ${renderMatchScoreRing(pct, `grad-${(m.match_id || m.id || "x").toString().slice(0, 8)}`)}
-      <div class="discover-brand">
-        <div class="discover-brand-logo" aria-hidden="true">
+    <div class="discover-premium-card">
+      <div class="discover-premium-head">
+        <div class="discover-avatar ${orgHeroClass(cp.org_type)}" aria-hidden="true">
           <span>${avatarInitials(cp, revealed)}</span>
         </div>
-        <div class="discover-brand-text">
-          <span class="discover-brand-type">${escapeHtml(cp.org_type || "Organisation")}</span>
-          ${revealed ? `<span class="discover-brand-code">${escapeHtml(cp.profile_code || "")}</span>` : ""}
+        <div class="discover-org-block">
+          <div class="discover-org-line">
+            <h3 class="discover-card-name">${orgName}</h3>
+            <span class="discover-status"><span></span>${revealed ? "Unlocked" : "Available"}</span>
+          </div>
+          <p class="discover-patent-id">${patentId}</p>
         </div>
+        <div class="discover-match-badge">${pct}%<span>match</span></div>
       </div>
-    </div>
-    <div class="discover-card-body">
-      <span class="discover-privacy ${revealed ? "revealed" : ""}">
-        <span class="discover-privacy-dot" aria-hidden="true"></span>
-        ${revealed ? "Identity unlocked" : "Private until mutual like"}
-      </span>
-      <h3 class="discover-card-name">${title}</h3>
-      <p class="discover-card-bio">${subtitle}</p>
-      <ul class="discover-meta" aria-label="Portfolio metadata">
-        <li>
-          <span class="discover-meta-icon" aria-hidden="true">◆</span>
-          <span class="discover-meta-label">Industry</span>
-          <span class="discover-meta-value">${escapeHtml(cp.org_type || "—")}</span>
-        </li>
-        <li>
-          <span class="discover-meta-icon" aria-hidden="true">▣</span>
-          <span class="discover-meta-label">Entity</span>
-          <span class="discover-meta-value">${escapeHtml(cp.entity_type || "—")}</span>
-        </li>
-        <li>
-          <span class="discover-meta-icon" aria-hidden="true">◎</span>
-          <span class="discover-meta-label">${isBuyerLead ? "Signal" : "Patents"}</span>
-          <span class="discover-meta-value">${isBuyerLead ? "Inbound" : focusCount}</span>
-        </li>
-        <li>
-          <span class="discover-meta-icon" aria-hidden="true">→</span>
-          <span class="discover-meta-label">Intent</span>
-          <span class="discover-meta-value">${escapeHtml(intentLabel(cp.intent))}</span>
-        </li>
-      </ul>
-      ${buildTagPills(m, cp, focusDomain)}
+
+      <div class="discover-premium-mid">
+        <h4>${title}</h4>
+        <p class="discover-card-bio">${subtitle}</p>
+        ${buildTagPills(m, cp, focusDomain)}
+      </div>
+
+      <div class="discover-premium-foot">
+        <div class="discover-stars" aria-label="Rating ${rating} out of 5">
+          ${renderStars(rating)}
+          <strong>${rating}</strong>
+        </div>
+        <span class="discover-foot-meta">${escapeHtml(intentLabel(cp.intent))}</span>
+      </div>
+
       ${
         breakdown
           ? `<button type="button" class="discover-details-toggle" data-details-toggle>
@@ -221,7 +233,28 @@ function buildDiscoverCardInner(m) {
 function renderDiscoverCardHtml(m, layer) {
   const matchId = m.match_id || m.id;
   const entering = layer === "is-front" ? " is-entering" : "";
-  return `<article class="discover-card ${layer}${entering}" data-match-id="${matchId}" data-focus-domain="${escapeHtml(m.focus_domain || "")}" role="button" tabindex="0" aria-label="Portfolio match card">${buildDiscoverCardInner(m)}</article>`;
+  return `<article class="discover-card ${layer}${entering}" data-match-id="${matchId}" data-focus-domain="${escapeHtml(m.focus_domain || "")}" role="button" tabindex="0" aria-label="Patent match card">${buildDiscoverCardInner(m)}</article>`;
+}
+
+function appendDiscoverDeckItems(items, meta = {}) {
+  const incoming = filterDeckByLocalPasses(items || []);
+  if (!incoming.length) {
+    discoverState.hasMore = !!meta.deck_has_more;
+    return;
+  }
+  const seen = new Set(discoverState.matches.map((m) => m.deck_key || `${m.match_id || m.id}:${m.patent_id || m.focus_domain || ""}`));
+  const fresh = incoming.filter((m) => {
+    const key = m.deck_key || `${m.match_id || m.id}:${m.patent_id || m.focus_domain || ""}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+  discoverState.matches.push(...fresh);
+  discoverState.hasMore = !!meta.deck_has_more;
+  updateDiscoverDeckBadge(discoverState.matches.length, discoverState.index);
+  if (discoverState.index >= discoverState.matches.length - fresh.length) {
+    paintDiscoverCards();
+  }
 }
 
 function updateDiscoverDeckBadge(count, index = 0) {
@@ -257,9 +290,15 @@ function renderDiscoverSkeleton() {
     </div>`;
 }
 
-function renderDiscoverDeck(matches) {
+function renderDiscoverDeck(matches, meta = {}) {
   const filtered = filterDeckByLocalPasses(matches);
-  discoverState = { matches: [...filtered], index: 0, busy: false };
+  discoverState = {
+    matches: [...filtered],
+    index: 0,
+    busy: false,
+    hasMore: !!meta.deck_has_more,
+    loadingMore: false,
+  };
   updateDiscoverDeckBadge(filtered.length, 0);
 
   if (!matches.length) {
@@ -294,17 +333,17 @@ function renderDiscoverDeck(matches) {
           ${ICON_PASS}
           <span class="discover-action-label">Miss</span>
         </button>
-        <button type="button" class="discover-action-btn info" id="discoverInfoBtn" aria-label="Match breakdown">
-          ${ICON_INFO}
-        </button>
-        <button type="button" class="discover-action-btn explore" id="discoverExploreBtn" aria-label="Explore (right arrow)">
+        <button type="button" class="discover-action-btn explore" id="discoverExploreBtn" aria-label="Like (right arrow)">
           ${ICON_HEART}
-          <span class="discover-action-label">Explore</span>
+          <span class="discover-action-label">Like</span>
+        </button>
+        <button type="button" class="discover-action-btn super" id="discoverSuperBtn" aria-label="Super like">
+          ${ICON_STAR}
+          <span class="discover-action-label">Super</span>
         </button>
       </div>
       <div class="discover-hint-row" aria-hidden="true">
-        <span><kbd>←</kbd> Miss</span>
-        <span>Explore <kbd>→</kbd></span>
+        <span>↔️ Swipe left or right</span>
       </div>
     </div>`;
 }
@@ -320,7 +359,7 @@ function showSwipeToast(kind) {
     document.body.appendChild(el);
   }
   el.className = `swipe-toast ${kind} is-visible`;
-  el.textContent = kind === "explore" ? "Marked for exploration" : "Missed";
+  el.textContent = kind === "super" ? "Super liked" : kind === "explore" ? "Liked" : "Passed";
   clearTimeout(el._hideTimer);
   el._hideTimer = setTimeout(() => el.classList.remove("is-visible"), 1500);
 }
@@ -425,19 +464,21 @@ async function discoverAct(action) {
 
   const card = document.querySelector(".discover-card.is-front");
   discoverState.busy = true;
+  const isPositive = action === "explore" || action === "super";
   if (card) {
-    card.dataset.dragDir = action === "explore" ? "right" : "left";
-    card.classList.add(action === "explore" ? "swipe-out-right" : "swipe-out-left");
+    card.dataset.dragDir = isPositive ? "right" : "left";
+    card.classList.add(isPositive ? "swipe-out-right" : "swipe-out-left");
   }
 
   const deckKey = m.deck_key || `${m.match_id || m.id}:${m.focus_domain || ""}`;
 
-  if (action === "pass") {
+  if (!isPositive) {
     markSlicePassed(deckKey);
     showSwipeToast("pass");
-    await new Promise((r) => setTimeout(r, 320));
+    await new Promise((r) => setTimeout(r, 180));
     discoverState.matches.splice(discoverState.index, 1);
     discoverState.busy = false;
+    maybeLoadMoreDiscoverCards();
     paintDiscoverCards();
     if (!discoverState.matches.length && typeof loadMatches === "function") {
       loadMatches();
@@ -447,9 +488,9 @@ async function discoverAct(action) {
 
   try {
     const res = await matchAction(m.match_id || m.id, "explore", { silent: true });
-    showSwipeToast("explore");
+    showSwipeToast(action === "super" ? "super" : "explore");
     if (res?.counterpart_revealed) {
-      setTimeout(() => showMutualCelebration(res.counterpart_revealed, res.id), 380);
+      showMutualCelebration(res.counterpart_revealed, res.id);
     }
   } catch (err) {
     toast(err.message, "error");
@@ -461,13 +502,27 @@ async function discoverAct(action) {
     return;
   }
 
-  await new Promise((r) => setTimeout(r, 320));
+  await new Promise((r) => setTimeout(r, 180));
   discoverState.index += 1;
   discoverState.busy = false;
+  maybeLoadMoreDiscoverCards();
   paintDiscoverCards();
   if (typeof loadMatches === "function" && discoverState.index >= discoverState.matches.length) {
     loadMatches();
   }
+}
+
+function maybeLoadMoreDiscoverCards() {
+  const remaining = discoverState.matches.length - discoverState.index;
+  if (remaining > 2 || discoverState.loadingMore || !discoverState.hasMore) return;
+  if (typeof window.loadMoreDiscoverMatches !== "function") return;
+  discoverState.loadingMore = true;
+  window
+    .loadMoreDiscoverMatches()
+    .catch((err) => toast(err.message || "Could not load more cards", "error"))
+    .finally(() => {
+      discoverState.loadingMore = false;
+    });
 }
 
 function paintDiscoverCards() {
@@ -481,16 +536,23 @@ function paintDiscoverCards() {
     zone.innerHTML = `
       <div class="discover-empty discover-empty--inline" role="status">
         <div class="discover-empty-visual" aria-hidden="true">✦</div>
-        <h3>You're all caught up</h3>
-        <p>Check back later or refresh for new portfolio slices.</p>
+        <h3>${discoverState.hasMore ? "Loading more cards" : "You're all caught up"}</h3>
+        <p>${discoverState.hasMore ? "Fetching the next patent opportunities." : "Check back later or refresh for new patent cards."}</p>
       </div>`;
+    const hint = document.querySelector(".discover-hint-row");
+    if (hint) hint.classList.add("is-done");
+    maybeLoadMoreDiscoverCards();
     return;
   }
+
+  document.querySelector(".discover-hint-row")?.classList.remove("is-done");
 
   const front = matches[index];
   const back = matches[index + 1];
   zone.innerHTML =
-    (back ? renderDiscoverCardHtml(back, "is-back") : "") + renderDiscoverCardHtml(front, "is-front");
+    (matches[index + 2] ? renderDiscoverCardHtml(matches[index + 2], "is-third") : "") +
+    (back ? renderDiscoverCardHtml(back, "is-back") : "") +
+    renderDiscoverCardHtml(front, "is-front");
 
   const pill = document.querySelector(".discover-queue-pill");
   if (pill) pill.textContent = `${matches.length - index} card${matches.length - index === 1 ? "" : "s"} ready`;
@@ -605,15 +667,14 @@ function initDiscoverDeck() {
   paintDiscoverCards();
   const passBtn = document.getElementById("discoverPassBtn");
   const exploreBtn = document.getElementById("discoverExploreBtn");
-  const infoBtn = document.getElementById("discoverInfoBtn");
+  const superBtn = document.getElementById("discoverSuperBtn");
   if (passBtn) passBtn.onclick = () => discoverAct("pass");
   if (exploreBtn) exploreBtn.onclick = () => discoverAct("explore");
-  if (infoBtn) {
-    infoBtn.onclick = () => document.querySelector("[data-details-toggle]")?.click();
-  }
+  if (superBtn) superBtn.onclick = () => discoverAct("super");
 }
 
 window.renderDiscoverDeck = renderDiscoverDeck;
+window.appendDiscoverDeckItems = appendDiscoverDeckItems;
 window.renderDiscoverSkeleton = renderDiscoverSkeleton;
 window.initDiscoverDeck = initDiscoverDeck;
 window.updateDiscoverDeckBadge = updateDiscoverDeckBadge;

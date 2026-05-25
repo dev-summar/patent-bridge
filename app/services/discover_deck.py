@@ -41,6 +41,7 @@ BUYER_DOMAIN_ALIASES: dict[str, set[str]] = {
 
 MAX_DOMAIN_CARDS_PER_MATCH = 8
 L2_SPLIT_THRESHOLD = 8
+MAX_PATENT_CARDS_PER_MATCH = 80
 
 
 def expand_buyer_interest_domains(tags: List[str]) -> Set[str]:
@@ -69,6 +70,31 @@ def domain_matches_buyer_interest(patent_domain: str, buyer_interest: Set[str]) 
         if tl in BUYER_DOMAIN_ALIASES and patent_domain in BUYER_DOMAIN_ALIASES[tl]:
             return True
     return False
+
+
+def patent_matches_buyer_interest(patent: Patent, buyer_interest: Set[str]) -> bool:
+    """True when this patent should appear for the buyer's focus domains."""
+    if not buyer_interest:
+        return True
+
+    candidates = [
+        patent.domain_l1,
+        patent.domain_l2,
+        *(patent.industry_tags or []),
+    ]
+    for raw in candidates:
+        value = (raw or "").strip()
+        if value and domain_matches_buyer_interest(value, buyer_interest):
+            return True
+
+    haystack = " ".join(
+        [
+            patent.title or "",
+            patent.summary_short or "",
+            patent.abstract or "",
+        ]
+    ).lower()
+    return any((tag or "").strip().lower() in haystack for tag in buyer_interest)
 
 
 def entity_passed_match(match: Match, requester_id: uuid.UUID) -> bool:
@@ -145,6 +171,55 @@ async def build_domain_slices(
     return slices[:MAX_DOMAIN_CARDS_PER_MATCH]
 
 
+async def fetch_patent_cards_for_counterpart(
+    db: AsyncSession,
+    entity_id: uuid.UUID,
+    buyer_interest: Set[str],
+) -> List[Patent]:
+    """Fetch active counterpart patents that can be rendered as individual deck cards."""
+    stmt = (
+        select(Patent)
+        .where(Patent.entity_id == entity_id)
+        .where(Patent.status == "active")
+        .order_by(Patent.grant_date.desc().nullslast(), Patent.created_at.desc())
+        .limit(MAX_PATENT_CARDS_PER_MATCH)
+    )
+    result = await db.execute(stmt)
+    patents = list(result.scalars().all())
+
+    matching = [p for p in patents if patent_matches_buyer_interest(p, buyer_interest)]
+    if matching:
+        return matching
+
+    # Fallback: if the buyer's tags are too narrow or classifications are sparse,
+    # still show a small active sample instead of hiding the whole university portfolio.
+    return [p for p in patents if p.domain_l1 or p.summary_short or p.title]
+
+
+def patent_display_domain(patent: Patent) -> str:
+    parts = [p for p in [patent.domain_l1, patent.domain_l2] if p and str(p).strip()]
+    if len(parts) >= 2:
+        return f"{parts[0]} · {parts[1]}"
+    if parts:
+        return parts[0]
+    return "Patent opportunity"
+
+
+def _patent_score(
+    base_score: float,
+    patent: Patent,
+    buyer_interest: Set[str],
+    counterpart_counts: Counter[str],
+) -> float:
+    domain = patent.domain_l1 or ""
+    base = _slice_score(base_score, domain or patent_display_domain(patent), buyer_interest, counterpart_counts)
+    if patent_matches_buyer_interest(patent, buyer_interest):
+        base = min(1.0, base + 0.03)
+    if patent.trl_score:
+        base = min(1.0, base + (min(max(patent.trl_score, 1), 9) / 9) * 0.015)
+    return base
+
+
 def _profile_for_slice(
     base_profile: AnonymizedEntityProfile | RevealedEntityProfile | None,
     *,
@@ -168,7 +243,10 @@ async def build_discover_deck(
     db: AsyncSession,
     requesting_entity: Entity,
     pairs: List[Tuple[MatchResponse, Entity, Match]],
-) -> List[DiscoverDeckItem]:
+    *,
+    limit: int = 12,
+    offset: int = 0,
+) -> tuple[List[DiscoverDeckItem], int]:
     buyer_patent_domains = await fetch_patent_domain_sets(db, [requesting_entity.id])
     buyer_tags = [d for d in (requesting_entity.domains or []) if d]
     buyer_tags.extend(buyer_patent_domains.get(requesting_entity.id, set()))
@@ -180,23 +258,26 @@ async def build_discover_deck(
         if entity_passed_match(match_orm, requesting_entity.id):
             continue
 
-        slices = await build_domain_slices(db, cp_entity.id, buyer_interest)
-        if not slices:
+        patents = await fetch_patent_cards_for_counterpart(db, cp_entity.id, buyer_interest)
+        if not patents:
             continue
 
         is_revealed = match_resp.counterpart_revealed is not None
         domain_counts = await fetch_l1_counts(db, cp_entity.id)
 
-        for display_title, domain_key, count in slices:
-            slice_score = _slice_score(
-                match_resp.score, display_title, buyer_interest, domain_counts
-            )
+        for patent in patents:
+            display_domain = patent_display_domain(patent)
+            slice_score = _patent_score(match_resp.score, patent, buyer_interest, domain_counts)
             deck.append(
                 DiscoverDeckItem(
-                    deck_key=f"{match_resp.id}:{domain_key}",
+                    deck_key=f"{match_resp.id}:{patent.id}",
                     match_id=match_resp.id,
-                    focus_domain=display_title,
-                    focus_patent_count=count,
+                    patent_id=patent.id,
+                    patent_no=patent.patent_no,
+                    focus_title=patent.title,
+                    focus_summary=patent.summary_short or patent.abstract,
+                    focus_domain=display_domain,
+                    focus_patent_count=1,
                     score=slice_score,
                     score_breakdown=match_resp.score_breakdown,
                     status=match_resp.status,
@@ -205,14 +286,14 @@ async def build_discover_deck(
                     identity_revealed_at=match_resp.identity_revealed_at,
                     counterpart_profile=_profile_for_slice(
                         match_resp.counterpart_profile,
-                        display_title=display_title,
-                        patent_count=count,
+                        display_title=display_domain,
+                        patent_count=1,
                         is_revealed=False,
                     ),
                     counterpart_revealed=_profile_for_slice(
                         match_resp.counterpart_revealed,
-                        display_title=display_title,
-                        patent_count=count,
+                        display_title=display_domain,
+                        patent_count=1,
                         is_revealed=True,
                     )
                     if is_revealed
@@ -221,7 +302,8 @@ async def build_discover_deck(
             )
 
     deck.sort(key=lambda d: d.score, reverse=True)
-    return deck
+    total = len(deck)
+    return deck[offset : offset + limit], total
 
 
 def _slice_score(

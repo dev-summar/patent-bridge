@@ -52,10 +52,14 @@ class MatchResponse(BaseModel):
 
 
 class DiscoverDeckItem(BaseModel):
-    """One discover/swipe card = one technology area within a counterpart portfolio."""
+    """One discover/swipe card = one patent opportunity within a counterpart portfolio."""
 
     deck_key: str
     match_id: uuid.UUID
+    patent_id: Optional[uuid.UUID] = None
+    patent_no: Optional[str] = None
+    focus_title: Optional[str] = None
+    focus_summary: Optional[str] = None
     focus_domain: str
     focus_patent_count: int = 0
     score: float
@@ -86,6 +90,10 @@ class MatchListResponse(BaseModel):
     matches: List[MatchResponse]
     total: int
     deck: List[DiscoverDeckItem] = Field(default_factory=list)
+    deck_total: int = 0
+    deck_limit: int = 12
+    deck_offset: int = 0
+    deck_has_more: bool = False
     diagnostics: Optional[MatchDiagnostics] = None
 
 

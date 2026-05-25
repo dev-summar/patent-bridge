@@ -4,8 +4,8 @@ import uuid
 from datetime import datetime, timezone
 from typing import Annotated, List
 
-from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import or_, select
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy import or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_db
@@ -186,6 +186,8 @@ async def _match_to_response(
 async def get_entity_matches(
     entity_id: uuid.UUID,
     db: Annotated[AsyncSession, Depends(get_db)],
+    deck_limit: Annotated[int, Query(ge=1, le=24)] = 12,
+    deck_offset: Annotated[int, Query(ge=0)] = 0,
 ) -> MatchListResponse:
     """
     Return top-10 matches for the given entity.
@@ -248,7 +250,17 @@ async def get_entity_matches(
         diagnostics = await _build_match_diagnostics(db, entity)
 
     # Build deck before commit — expired ORM rows trigger MissingGreenlet on lazy loads.
-    deck = await build_discover_deck(db, entity, pairs) if pairs else []
+    deck, deck_total = (
+        await build_discover_deck(
+            db,
+            entity,
+            pairs,
+            limit=deck_limit,
+            offset=deck_offset,
+        )
+        if pairs
+        else ([], 0)
+    )
 
     await db.commit()
 
@@ -256,6 +268,10 @@ async def get_entity_matches(
         matches=responses,
         total=len(responses),
         deck=deck,
+        deck_total=deck_total,
+        deck_limit=deck_limit,
+        deck_offset=deck_offset,
+        deck_has_more=deck_offset + len(deck) < deck_total,
         diagnostics=diagnostics,
     )
 
@@ -351,25 +367,26 @@ async def _lock_patents_for_negotiation(
     Find overlapping domain patents for both entities and set them to
     in_negotiation status.  Returns list of affected patent IDs.
     """
-    # Fetch active patents from both entities
+    # Fetch only ids/domains. Loading whole patent rows made mutual-like slow for
+    # large university portfolios.
     stmt_a = (
-        select(Patent)
+        select(Patent.id, Patent.domain_l1)
         .where(Patent.entity_id == entity_a_id)
         .where(Patent.status == "active")
     )
     stmt_b = (
-        select(Patent)
+        select(Patent.id, Patent.domain_l1)
         .where(Patent.entity_id == entity_b_id)
         .where(Patent.status == "active")
     )
     res_a = await db.execute(stmt_a)
     res_b = await db.execute(stmt_b)
-    patents_a = res_a.scalars().all()
-    patents_b = res_b.scalars().all()
+    patents_a = res_a.all()
+    patents_b = res_b.all()
 
     # Find domain overlap
-    domains_a = {p.domain_l1 for p in patents_a if p.domain_l1}
-    domains_b = {p.domain_l1 for p in patents_b if p.domain_l1}
+    domains_a = {domain for _, domain in patents_a if domain}
+    domains_b = {domain for _, domain in patents_b if domain}
     shared_domains = domains_a & domains_b
 
     if not shared_domains:
@@ -380,14 +397,19 @@ async def _lock_patents_for_negotiation(
         interest_b = expand_buyer_interest_domains(entities.get(entity_b_id).domains or [])
         shared_domains = (domains_a & interest_b) | (domains_b & interest_a)
 
-    locked_ids: List[uuid.UUID] = []
+    locked_ids = [
+        patent_id
+        for patent_id, domain in [*patents_a, *patents_b]
+        if domain in shared_domains
+    ]
     now = datetime.now(timezone.utc)
 
-    for patent in patents_a + patents_b:
-        if patent.domain_l1 in shared_domains:
-            patent.status = "in_negotiation"
-            patent.updated_at = now
-            locked_ids.append(patent.id)
+    if locked_ids:
+        await db.execute(
+            update(Patent)
+            .where(Patent.id.in_(locked_ids))
+            .values(status="in_negotiation", updated_at=now)
+        )
 
     await db.flush()
     return locked_ids

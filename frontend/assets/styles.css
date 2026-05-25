@@ -1,29 +1,29 @@
 :root {
-  --bg: #f7f3ea;
-  --bg-elevated: #fffaf1;
+  --bg: #f7f5ff;
+  --bg-elevated: #f3f4ff;
   --surface: #ffffff;
-  --surface2: #f2eadf;
-  --surface-glass: rgba(255, 250, 241, 0.88);
-  --border: rgba(30, 41, 59, 0.12);
-  --border-strong: rgba(15, 118, 110, 0.24);
+  --surface2: #eef2ff;
+  --surface-glass: rgba(255, 255, 255, 0.78);
+  --border: rgba(109, 40, 217, 0.13);
+  --border-strong: rgba(109, 40, 217, 0.28);
   --text: #111827;
   --muted: #64748b;
-  --accent: #0f766e;
-  --accent-hover: #115e59;
-  --accent-soft: rgba(15, 118, 110, 0.1);
-  --accent-violet: #2563eb;
-  --accent-pink: #be123c;
-  --accent-warm: #c2410c;
-  --success: #15803d;
+  --accent: #6d28d9;
+  --accent-hover: #5b21b6;
+  --accent-soft: rgba(109, 40, 217, 0.1);
+  --accent-violet: #4f46e5;
+  --accent-pink: #f43f7e;
+  --accent-warm: #d97706;
+  --success: #059669;
   --warn: #b45309;
   --error: #dc2626;
   --radius: 14px;
   --radius-sm: 10px;
   --font: "DM Sans", system-ui, sans-serif;
   --font-display: "Instrument Serif", Georgia, serif;
-  --shadow: 0 18px 50px rgba(15, 23, 42, 0.08);
-  --glow: 0 16px 40px rgba(15, 118, 110, 0.14);
-  --brand-gradient: linear-gradient(135deg, #0f766e 0%, #2563eb 100%);
+  --shadow: 0 22px 60px rgba(59, 42, 134, 0.12);
+  --glow: 0 18px 42px rgba(109, 40, 217, 0.18);
+  --brand-gradient: linear-gradient(135deg, #4f46e5 0%, #7c3aed 58%, #f43f7e 100%);
 }
 
 * {
@@ -35,9 +35,10 @@
 body {
   font-family: var(--font);
   background:
-    radial-gradient(ellipse 70% 45% at 8% -10%, rgba(15, 118, 110, 0.1), transparent 58%),
-    radial-gradient(ellipse 60% 40% at 96% 0%, rgba(37, 99, 235, 0.08), transparent 54%),
-    linear-gradient(180deg, #fffaf1 0%, #f7f3ea 60%),
+    radial-gradient(ellipse 70% 45% at 8% -10%, rgba(109, 40, 217, 0.14), transparent 58%),
+    radial-gradient(ellipse 60% 40% at 96% 0%, rgba(37, 99, 235, 0.12), transparent 54%),
+    radial-gradient(ellipse 52% 34% at 54% 104%, rgba(244, 63, 126, 0.07), transparent 56%),
+    linear-gradient(180deg, #fbfaff 0%, #f7f5ff 58%, #eef7ff 100%),
     var(--bg);
   color: var(--text);
   line-height: 1.55;
@@ -66,11 +67,11 @@ body::before {
 }
 
 .app-header {
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid rgba(109, 40, 217, 0.11);
   background:
-    linear-gradient(90deg, rgba(255, 250, 241, 0.94), rgba(255, 255, 255, 0.86)),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.88), rgba(246, 247, 255, 0.76)),
     var(--surface-glass);
-  backdrop-filter: blur(20px);
+  backdrop-filter: blur(22px);
   padding: 0.85rem 1.5rem;
   display: flex;
   flex-wrap: wrap;
@@ -87,12 +88,15 @@ body::before {
 
 .logo {
   font-size: 1.4rem;
-  font-weight: 800;
+  font-weight: 900;
   letter-spacing: -0.03em;
 }
 
 .logo span {
-  color: var(--accent);
+  background: var(--brand-gradient);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
 }
 
 .session-label {
@@ -155,8 +159,9 @@ nav.tabs {
   flex-shrink: 0;
   padding: 0.35rem;
   border-radius: 999px;
-  background: var(--surface);
-  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.82);
+  border: 1px solid rgba(109, 40, 217, 0.12);
+  box-shadow: 0 16px 36px rgba(79, 70, 229, 0.1);
   width: fit-content;
   max-width: 100%;
 }
@@ -201,13 +206,13 @@ nav.tabs button .tab-icon {
 
 nav.tabs button:hover {
   color: var(--text);
-  background: rgba(255, 255, 255, 0.04);
+  background: rgba(109, 40, 217, 0.08);
 }
 
 nav.tabs button.active {
-  background: #111827;
-  color: #fffaf1;
-  box-shadow: 0 12px 28px rgba(17, 24, 39, 0.12);
+  background: var(--brand-gradient);
+  color: #fff;
+  box-shadow: 0 14px 30px rgba(109, 40, 217, 0.24);
 }
 
 nav.tabs button.active .tab-icon {
@@ -283,7 +288,7 @@ nav.tabs button.active .tab-icon {
 
 .card {
   background:
-    linear-gradient(180deg, rgba(255, 255, 255, 0.98), rgba(255, 250, 241, 0.92)),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.98), rgba(250, 250, 255, 0.94)),
     var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius);
@@ -305,7 +310,7 @@ nav.tabs button.active .tab-icon {
 .btn-ghost:hover {
   color: var(--text);
   border-color: var(--border-strong);
-  background: rgba(255, 255, 255, 0.04);
+  background: rgba(109, 40, 217, 0.07);
 }
 
 .btn-block {
@@ -400,11 +405,19 @@ select,
 textarea {
   width: 100%;
   padding: 0.5rem 0.65rem;
-  border-radius: 8px;
+  border-radius: 10px;
   border: 1px solid var(--border);
-  background: var(--bg);
+  background: rgba(255, 255, 255, 0.72);
   color: var(--text);
   font-size: 0.9rem;
+}
+
+input:focus,
+select:focus,
+textarea:focus {
+  border-color: var(--accent);
+  outline: none;
+  box-shadow: 0 0 0 3px rgba(109, 40, 217, 0.1);
 }
 
 textarea {
@@ -417,20 +430,20 @@ textarea {
   align-items: center;
   gap: 0.35rem;
   padding: 0.55rem 1rem;
-  border-radius: 8px;
+  border-radius: 999px;
   border: none;
   font-size: 0.9rem;
-  font-weight: 600;
+  font-weight: 750;
   cursor: pointer;
   margin-top: 0.75rem;
   margin-right: 0.5rem;
 }
 
 .btn-primary {
-  background: #111827;
+  background: var(--brand-gradient);
   color: #fff;
-  font-weight: 700;
-  box-shadow: 0 12px 28px rgba(17, 24, 39, 0.14);
+  font-weight: 800;
+  box-shadow: 0 14px 30px rgba(109, 40, 217, 0.24);
 }
 
 .btn-primary:hover {
@@ -439,12 +452,13 @@ textarea {
 }
 
 .btn-secondary {
-  background: var(--surface2);
-  color: var(--text);
+  background: rgba(255, 255, 255, 0.78);
+  color: var(--accent);
+  border: 1px solid var(--border);
 }
 
 .btn-secondary:hover {
-  background: var(--border);
+  background: var(--accent-soft);
 }
 
 .btn-sm {
@@ -458,9 +472,9 @@ textarea {
   align-items: center;
   gap: 0.5rem;
   padding: 0.4rem 0.75rem;
-  background: var(--bg);
+  background: rgba(255, 255, 255, 0.78);
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: 999px;
   margin: 0.25rem 0.25rem 0.25rem 0;
   font-size: 0.85rem;
   cursor: pointer;
@@ -694,7 +708,7 @@ pre.json {
   margin-top: 0.75rem;
   padding: 0.85rem 1rem;
   border-radius: 10px;
-  background: #fffaf1;
+  background: #faf8ff;
   border: 1px solid var(--border);
   font-size: 0.85rem;
 }
@@ -779,7 +793,7 @@ pre.json {
 .tag.domain {
   background: var(--accent-soft);
   color: var(--accent);
-  border-color: rgba(15, 118, 110, 0.2);
+  border-color: rgba(109, 40, 217, 0.2);
 }
 
 .tag.ipc {

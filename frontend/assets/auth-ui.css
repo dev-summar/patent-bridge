@@ -13,9 +13,10 @@
   inset: 0;
   pointer-events: none;
   background:
-    radial-gradient(ellipse 70% 55% at 15% 0%, rgba(15, 118, 110, 0.12), transparent 58%),
-    radial-gradient(ellipse 55% 45% at 90% 10%, rgba(37, 99, 235, 0.08), transparent 52%),
-    linear-gradient(180deg, #fffaf1 0%, #f7f3ea 100%),
+    radial-gradient(ellipse 70% 55% at 15% 0%, rgba(109, 40, 217, 0.16), transparent 58%),
+    radial-gradient(ellipse 55% 45% at 90% 10%, rgba(37, 99, 235, 0.12), transparent 52%),
+    radial-gradient(ellipse 50% 40% at 50% 100%, rgba(244, 63, 126, 0.07), transparent 56%),
+    linear-gradient(180deg, #fbfaff 0%, #eef7ff 100%),
     var(--bg);
 }
 
@@ -45,7 +46,10 @@
 }
 
 .auth-card h1 span {
-  color: var(--accent);
+  background: var(--brand-gradient);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
 }
 
 .auth-tabs {
@@ -57,20 +61,20 @@
 .auth-tab {
   flex: 1;
   padding: 0.5rem;
-  border-radius: 8px;
+  border-radius: 999px;
   border: 1px solid var(--border);
-  background: var(--bg);
+  background: rgba(255, 255, 255, 0.7);
   color: var(--text);
   cursor: pointer;
   font-size: 0.85rem;
 }
 
 .auth-tab.active {
-  background: #111827;
-  border-color: #111827;
-  color: #fffaf1;
+  background: var(--brand-gradient);
+  border-color: transparent;
+  color: #fff;
   font-weight: 700;
-  box-shadow: 0 10px 26px rgba(17, 24, 39, 0.12);
+  box-shadow: 0 12px 28px rgba(109, 40, 217, 0.24);
 }
 
 .auth-panel {

@@ -3,8 +3,10 @@ const API = `${API_BASE}/api/v1`;
 const AUTH_TOKEN_KEY = "patentbridge_token";
 const STORAGE_KEY = "patentbridge_entities";
 const ACTIVE_KEY = "patentbridge_active_entity";
+const DISCOVER_PAGE_SIZE = 8;
 
 let currentUser = null;
+let discoverPageState = { nextOffset: 0, hasMore: false, loading: false };
 
 const SAMPLE_PATENTS = [
   "IN202241012345",
@@ -747,7 +749,13 @@ async function loadMatches() {
       ? window.renderDiscoverSkeleton()
       : '<p class="empty">Finding matches...</p>';
   try {
-    const data = await api("/me/matches");
+    discoverPageState = { nextOffset: 0, hasMore: false, loading: false };
+    const data = await api(`/me/matches?deck_limit=${DISCOVER_PAGE_SIZE}&deck_offset=0`);
+    discoverPageState = {
+      nextOffset: (data.deck_offset || 0) + (data.deck?.length || 0),
+      hasMore: !!data.deck_has_more,
+      loading: false,
+    };
     const deckItems =
       data.deck?.length > 0
         ? data.deck.map((item) => ({ ...item, id: item.match_id }))
@@ -766,7 +774,7 @@ async function loadMatches() {
         root.innerHTML = '<p class="empty">Discover UI failed to load. Hard-refresh the page.</p>';
         return;
       }
-      root.innerHTML = window.renderDiscoverDeck(deckItems);
+      root.innerHTML = window.renderDiscoverDeck(deckItems, data);
       window.initDiscoverDeck?.();
       return;
     }
@@ -782,6 +790,24 @@ async function loadMatches() {
     root.innerHTML = `<p class="empty">${escapeHtml(err.message)}</p>`;
   }
 }
+
+async function loadMoreDiscoverMatches() {
+  if (discoverPageState.loading || !discoverPageState.hasMore) return;
+  discoverPageState.loading = true;
+  try {
+    const data = await api(
+      `/me/matches?deck_limit=${DISCOVER_PAGE_SIZE}&deck_offset=${discoverPageState.nextOffset}`,
+    );
+    const deckItems = (data.deck || []).map((item) => ({ ...item, id: item.match_id }));
+    discoverPageState.nextOffset = (data.deck_offset || discoverPageState.nextOffset) + deckItems.length;
+    discoverPageState.hasMore = !!data.deck_has_more;
+    window.appendDiscoverDeckItems?.(deckItems, data);
+  } finally {
+    discoverPageState.loading = false;
+  }
+}
+
+window.loadMoreDiscoverMatches = loadMoreDiscoverMatches;
 
 async function matchAction(matchId, action, options = {}) {
   const id = getActiveId();
